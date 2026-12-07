@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -169,7 +171,7 @@ func TestTaskFieldAfterRunResolvesLegacyName(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	definition := "---\nid: S1001\ntitle: GitHubの確認\ndaily: \"09:00\"\nlegacy_name: github\n---\n\n確認してください。\n"
+	definition := "---\nid: S1001\ntitle: GitHubの確認\nschedule: \"every day 09:00\"\nlegacy_name: github\n---\n\n確認してください。\n"
 	if err := os.WriteFile(filepath.Join(dir, "routine.md"), []byte(definition), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +203,7 @@ func TestRoutineTaskUsesTheTaskCommands(t *testing.T) {
 	os.WriteFile(filepath.Join(root, ".lacia", "config.json"), []byte(`{"format": 2, "areas": ["work"]}`), 0o644)
 	dir := filepath.Join(root, "areas", "work", "routines", "S1011")
 	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "routine.md"), []byte("---\nid: S1011\ntitle: クラスタ操作コマンドの認証を確かめる\ndaily: \"09:00\"\n---\n\n## めざすこと\n\n確かめます。\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "routine.md"), []byte("---\nid: S1011\ntitle: クラスタ操作コマンドの認証を確かめる\nschedule: \"every day 09:00\"\n---\n\n## めざすこと\n\n確かめます。\n"), 0o644)
 	t.Chdir(t.TempDir())
 	body := "## ひとことで\n\nクラスタ操作コマンドの認証を毎朝確かめる定期タスクです。3つのクラスタとも、11月26日から確かめられていません。\n\n## 次にすること\n\nオーナーさんに、cluster-bの認証をやり直していただきます。済んだら、次の実行でわたしが確かめます。\n"
 	file := filepath.Join(t.TempDir(), "body.md")
@@ -233,5 +235,12 @@ func TestRoutineTaskUsesTheTaskCommands(t *testing.T) {
 	out, _, err = captureMirrorTask(t, "log", "--root", root, "S1011")
 	if err != nil || !strings.Contains(out, "定期タスクのタスクを作りました。") {
 		t.Fatalf("log = %q, %v", out, err)
+	}
+}
+
+func TestTaskHelpShowsTheSubcommandFlags(t *testing.T) {
+	_, help, err := captureMirrorTask(t, "recheck", "--help")
+	if !errors.Is(err, flag.ErrHelp) || !strings.Contains(help, "lacia task recheckのオプション") || !strings.Contains(help, "-every") || !strings.Contains(help, "-root") || strings.Contains(help, "-slug") || strings.Contains(help, "-release-reviews") {
+		t.Errorf("%v\n%s", err, help)
 	}
 }

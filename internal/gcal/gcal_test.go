@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -374,5 +375,24 @@ func TestDefaultClient(t *testing.T) {
 	}
 	if !strings.HasSuffix(id, ".apps.googleusercontent.com") || secret == "" {
 		t.Fatal("the binary carries no usable client")
+	}
+}
+
+func TestFailedSourceKeepsOnlyWhatMayStillBeShown(t *testing.T) {
+	entry := calendar.Scope[0]
+	before := map[string]any{"account": entry.Account, "calendar_id": entry.CalendarID, "status": "ok", "events": []any{map[string]any{"id": "kept"}}}
+	old := snapshotFile{RangeStart: "2026-11-01", RangeEnd: "2026-11-08"}
+
+	revoked := failedSource(fmt.Errorf("x: %w", errCalendarAccess), entry, before, old)
+	if revoked["status"] != "unavailable" || revoked["access_revoked"] != true || len(revoked["events"].([]any)) != 0 || revoked["complete"] != false {
+		t.Errorf("revoked access must show nothing: %v", revoked)
+	}
+	kept := failedSource(errors.New("network"), entry, before, old)
+	if kept["status"] != "partial" || len(kept["events"].([]any)) != 1 || kept["range_start"] != "2026-11-01" || kept["complete"] != false {
+		t.Errorf("a network error must keep the events: %v", kept)
+	}
+	first := failedSource(errors.New("network"), entry, nil, old)
+	if first["status"] != "partial" || len(first["events"].([]any)) != 0 || first["range_start"] != nil {
+		t.Errorf("nothing read before: %v", first)
 	}
 }

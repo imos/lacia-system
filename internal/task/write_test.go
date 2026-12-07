@@ -85,7 +85,7 @@ func TestWriteDocRefusesTextThatBreaksTheShape(t *testing.T) {
 func TestWriteDocWritesNotes(t *testing.T) {
 	s := newLayoutStore(t)
 	got, _ := s.Create(NewTask{Area: "work", Title: "補足を書く", Status: Done})
-	notes := "# " + got.ID + " の補足\n\n## ここまでできたら完了\n\n確かめたら完了です。\n"
+	notes := "# " + got.ID + "の補足\n\n## ここまでできたら完了\n\n確かめたら完了です。\n"
 	written, err := s.WriteDoc(got.ID, NotesFile, notes, "local-claude")
 	if err != nil {
 		t.Fatal(err)

@@ -180,7 +180,7 @@ func TestSleep(t *testing.T) {
 	if !night.Accepted || !strings.Contains(k.Document(), "3行目を、少し直しました") {
 		t.Errorf("a small change = %+v", night)
 	}
-	if !strings.Contains(prompts[len(prompts)-1], "] 見立ての3行目です。") {
+	if !strings.Contains(prompts[len(prompts)-1], "- 見立ての3行目です。") {
 		t.Error("the prompt lacks the previous version")
 	}
 
@@ -286,7 +286,7 @@ func TestSharingTheCore(t *testing.T) {
 		t.Error("the prompt without a peer label names a profile")
 	}
 	// The days travel with the core, so both sides hold the same text.
-	if Core(home.Document()) != Core(work.Document()) || StripDates(Core(work.Document())) != Core(merged) || undated(Core(home.Document())) {
+	if Core(home.Document()) != Core(work.Document()) || StripDates(Core(work.Document())) != Core(merged) {
 		t.Errorf("cores differ:\n%s\n---\n%s", Core(home.Document()), Core(work.Document()))
 	}
 
@@ -751,5 +751,31 @@ func TestReviewKeepsPrivateRecordWhenOptionalLogIsUnavailable(t *testing.T) {
 	day, ok := x.TidyDay("2026-11-16")
 	if err != nil || !night.Accepted || !ok || day.Topic != "お迎え" || len(x.order) != 1 {
 		t.Fatalf("night = %+v, %v, review = %+v, notices = %v", night, err, day, x.order)
+	}
+}
+
+func TestTidyPromptListsTheMemoryDocuments(t *testing.T) {
+	root := t.TempDir()
+	k := &Keeper{Records: testDir(t, root), Name: "memory/self.md", TidyPrompt: "{{FILES}}"}
+	prompt := func() string { return k.tidyPrompt(time.Date(2026, 11, 17, 3, 0, 0, 0, task.JST), nil, false, nil) }
+	if got := prompt(); got != "（文書の一覧は、渡されていません。）\n" {
+		t.Errorf("no documents: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "memory"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"self.md", "now.md"} {
+		if err := os.WriteFile(filepath.Join(root, "memory", name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := prompt(); got != "（文書の一覧は、渡されていません。）\n" {
+		t.Errorf("excluded documents alone: %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "memory", "profile.md"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := prompt(); got != "- `memory/profile.md`\n" {
+		t.Errorf("with a document: %q", got)
 	}
 }

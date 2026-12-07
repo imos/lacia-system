@@ -60,13 +60,16 @@ func TestAHandoffCanJoinTheTaskItBelongsTo(t *testing.T) {
 	if len(notices) != 1 || !notices[0].IsNotice() || notices[0].Next != "local-claude" || !strings.Contains(notices[0].Then, "オーナーさんの指示ではありません") {
 		t.Fatalf("notices = %+v", notices)
 	}
+	if saved, ok := s.Requests.Get("handoff-h-joined01"); !ok || saved.TaskID != "T1001" || saved.HandoffReason != "prior_peer_message" {
+		t.Errorf("saved handoff = %+v", saved)
+	}
 	if s.Requests.Pending() != 0 {
 		t.Error("the main conversation was asked as well")
 	}
 	if got, _ := store.Get("T1001"); got.Status != task.Review || got.Keeper != "local-claude" || len(store.List()) != before {
 		t.Errorf("task = %+v", got)
 	}
-	if code, body, _ := get(t, h, "/api/handoffs/h-joined01"); code != 200 || !strings.Contains(body, `"task_id":"T1001"`) {
+	if code, body, _ := get(t, h, "/api/handoffs/h-joined01"); code != 200 || !strings.Contains(body, `"task_id":"T1001"`) || strings.Contains(body, "handoff_reason") {
 		t.Errorf("status = %d %s", code, body)
 	}
 
@@ -76,7 +79,7 @@ func TestAHandoffCanJoinTheTaskItBelongsTo(t *testing.T) {
 		t.Fatalf("handoff = %d", code)
 	}
 	asked, _ := s.Requests.Get("handoff-h-joined02")
-	if asked.Status != request.Queued || asked.StatusPolicy != request.KeepStatus || asked.TaskID != "T1001" {
+	if asked.Status != request.Queued || asked.StatusPolicy != request.KeepStatus || asked.TaskID != "T1001" || asked.HandoffReason != "prior_peer_message" {
 		t.Errorf("request = %+v", asked)
 	}
 	if got, _ := store.Get("T1001"); got.Status != task.Review {
@@ -94,15 +97,75 @@ func TestAHandoffCannotJoinOtherTasks(t *testing.T) {
 	s.Peer.Sent.Add(request.Request{ID: "m-failed01", TaskID: "T1002", Text: "届かなかった伝言です。"})
 	s.Peer.Sent.Resolve("m-failed01", request.Failed, "", "つながりませんでした", false)
 	store.SetStatus("T1001", task.Done, "Web", "")
-	for i, to := range []string{"T1001", "T1002", "T9999", "../x", ""} {
-		code, got := send("h-other000"+string(rune('0'+i)), to, "別の内容です。")
+	for i, tc := range []struct{ target, reason string }{
+		{"T1001", "task_closed"},
+		{"T1002", "no_prior_peer_message"},
+		{"T9999", "task_not_found"},
+		{"../x", "task_not_found"},
+		{" ", "no_task_specified"},
+	} {
+		id := "h-other000" + string(rune('0'+i))
+		code, got := send(id, tc.target, "別の内容です。")
 		if code != http.StatusCreated || got.TaskID == "T1001" || got.TaskID == "T1002" || got.TaskID == "" {
-			t.Errorf("%q = %d %+v", to, code, got)
+			t.Errorf("%q = %d %+v", tc.target, code, got)
+		}
+		if saved, ok := s.Requests.Get(handoffPrefix + id); !ok || saved.TaskID != got.TaskID || saved.HandoffReason != tc.reason {
+			t.Errorf("%q: saved handoff = %+v, want %s", tc.target, saved, tc.reason)
 		}
 	}
 	for _, id := range []string{"T1001", "T1002"} {
 		if strings.Contains(logOf(t, store, id), "別の内容です。") {
 			t.Errorf("%s was written to", id)
 		}
+	}
+}
+
+func TestConcurrentHandoffRetriesKeepTheFirstDestination(t *testing.T) {
+	store, s, _, _, send := setupHandoff(t)
+	queueDir := testDir(t, t.TempDir())
+	var err error
+	if s.Requests, err = request.Open(queueDir); err != nil {
+		t.Fatal(err)
+	}
+	before := len(store.List())
+	type receipt struct {
+		code   int
+		taskID string
+	}
+	const attempts = 5
+	start := make(chan struct{})
+	results := make(chan receipt, attempts)
+	for range attempts {
+		go func() {
+			<-start
+			code, got := send("h-concurrent1", "", "別の内容です。")
+			results <- receipt{code, got.TaskID}
+		}()
+	}
+	close(start)
+	first, created := "", 0
+	for range attempts {
+		got := <-results
+		if got.code == http.StatusCreated {
+			created++
+		}
+		if first == "" {
+			first = got.taskID
+		}
+		if got.taskID == "" || got.taskID != first || got.code != http.StatusCreated && got.code != http.StatusOK {
+			t.Errorf("receipt = %+v, first task = %s", got, first)
+		}
+	}
+	if created != 1 || len(store.List()) != before+1 || s.Requests.Pending() != 1 {
+		t.Errorf("created responses = %d, tasks added = %d, pending = %d", created, len(store.List())-before, s.Requests.Pending())
+	}
+	if s.Requests, err = request.Open(queueDir); err != nil {
+		t.Fatal(err)
+	}
+	if code, got := send("h-concurrent1", "T1001", "別の宛先です。"); code != http.StatusOK || got.TaskID != first {
+		t.Errorf("retry after reopening = %d %+v, first task = %s", code, got, first)
+	}
+	if saved, ok := s.Requests.Get("handoff-h-concurrent1"); !ok || saved.TaskID != first || saved.HandoffReason != "no_task_specified" {
+		t.Errorf("reopened handoff = %+v", saved)
 	}
 }

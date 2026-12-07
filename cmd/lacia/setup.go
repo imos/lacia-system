@@ -23,10 +23,12 @@ import (
 // setupOptions are what lacia setup is told on the command line or asks.
 type setupOptions struct {
 	repo, dir, name, addr       string
+	calendar                    string
 	clientID, clientSecret      string
 	githubOrg                   string
 	packRepo, packArea, packDir string
 	windowsSource               string
+	source                      string
 	installTools                string
 	agents                      string
 	agentsGiven                 bool
@@ -42,6 +44,9 @@ type setupOptions struct {
 // later it only puts the binary in place, keeps the server running and
 // tells what it found (docs/design/install.md).
 func runSetup(args []string) (result error) {
+	if len(args) > 0 && args[0] == "--connect" {
+		return runSetupConnect(args[1:])
+	}
 	o, err := parseSetup(args)
 	if err != nil {
 		return err
@@ -107,11 +112,11 @@ func runSetup(args []string) (result error) {
 			}
 		}()
 	}
-	bin, replaced, err := installBinary(tools)
+	bin, replaced, launcher, err := installBinary(tools)
 	if err != nil {
 		return err
 	}
-	restorePath, err := putOnPath(bin)
+	restorePath, err := putOnPath(bin, launcher)
 	if err != nil {
 		return err
 	}
@@ -145,12 +150,22 @@ func runSetup(args []string) (result error) {
 				return err
 			}
 		}
-		if err := writeMachineSettings(tools, root, o.addr, o.agents); err != nil {
+		if err := writeMachineSettings(root, o.addr, o.agents, o.source); err != nil {
 			return err
 		}
+		// The server of a new machine keeps its state and logs in the
+		// lacia (home.Runtime).
+		runtime, err := disk.OpenTools(filepath.Join(root, "local", "runtime"))
+		if err != nil {
+			return err
+		}
+		runtime.Close()
+	}
+	if err := setOwner(root, &o, fresh); err != nil {
+		return err
 	}
 	if o.clientID != "" {
-		if err := writeGoogleClient(tools, o.clientID, o.clientSecret, false); err != nil {
+		if err := writeGoogleClient(o.clientID, o.clientSecret, false); err != nil {
 			return err
 		}
 	}
@@ -160,7 +175,7 @@ func runSetup(args []string) (result error) {
 	}
 	if fresh && pack != nil && o.clientID == "" && pack.Manifest.Setup.GoogleCalendarOAuth.Release != "" {
 		ref := pack.Manifest.Setup.GoogleCalendarOAuth
-		applied, err := setupPackGoogleClient(ctx, tools, c, pack, (orgpack.Fetcher{}).FetchCalendarClient)
+		applied, err := setupPackGoogleClient(ctx, c, pack, (orgpack.Fetcher{}).FetchCalendarClient)
 		if err != nil {
 			fmt.Printf("組織パックの予定連携を設定できませんでした。%v\nGitHubの %s のリリース %s から %s を入手し、端末の設定に追加できます。\n", err, pack.Source.Repository, ref.Release, ref.Asset)
 		}
@@ -253,7 +268,8 @@ func parseSetup(args []string) (setupOptions, error) {
 	o := setupOptions{}
 	fs.StringVar(&o.repo, "repo", "", "記録のリポジトリーのURLです。GitHubで作った、空の非公開のリポジトリーを指定します")
 	fs.StringVar(&o.dir, "dir", "", "記録を置く場所です。省くと、ホームの下のlaciaに置きます。そこに別のものがあれば、リポジトリーと同じ名前のフォルダーをすすめます")
-	fs.StringVar(&o.name, "name", "", "わたしに呼んでほしい名前です（例：たなか）。「さん」などがなければ、「さん」を付けてお呼びします。新しい記録のときだけ使います")
+	fs.StringVar(&o.name, "name", "", "わたしに呼んでほしい名前です（例：たなか）。「さん」などがなければ、「さん」を付けてお呼びします。導入済みの記録では、呼び名を書き換えます")
+	fs.StringVar(&o.calendar, "calendar", "", "予定を読むGoogleアカウントのメールアドレスです。記録に.lacia/calendars.jsonがまだなければ、そのアカウントの予定を読む設定を書きます")
 	fs.StringVar(&o.agents, "agents", "", "使う会話の道具です。recommended（おすすめ）、claude、codexのどれかを指定します。省くと、両方が入っているときだけ尋ねます。新しく書く端末の設定に入れます")
 	fs.StringVar(&o.addr, "addr", "", "サーバーが待ち受けるアドレスです。新しく書く端末の設定に入れます。省くと127.0.0.1:10148になります")
 	fs.StringVar(&o.clientID, "google-client-id", os.Getenv("LACIA_GOOGLE_CLIENT_ID"), "予定の連携に使うOAuthクライアントのIDです。環境変数LACIA_GOOGLE_CLIENT_IDでも渡せます")
@@ -262,6 +278,7 @@ func parseSetup(args []string) (setupOptions, error) {
 	fs.StringVar(&o.packRepo, "pack", os.Getenv("LACIA_PACK"), "組織のパックを配るGitHubの組織名/リポジトリー名")
 	fs.StringVar(&o.packArea, "pack-area", os.Getenv("LACIA_PACK_AREA"), "組織の知識と手順を使う、記録にある領域")
 	fs.StringVar(&o.packDir, "pack-dir", os.Getenv("LACIA_PACK_DIR"), "組織のパックがあるディレクトリー。省くとdefaults")
+	fs.StringVar(&o.source, "source", "", "本体のソースのクローンの場所です。make installが渡します。新しく書く端末の設定に入れ、lacia updateはそこから入れ直します")
 	noAutostart := fs.Bool("no-autostart", false, "ログインのときにサーバーを起動する登録をしません。登録があれば外します")
 	noOpen := fs.Bool("no-open", false, "終わったあとに、わたしとの会話を始めず、ブラウザーも開きません")
 	fs.StringVar(&o.installTools, "install-tools", "", "足りないソフト（WindowsのGit、gh、Claude Code、Codex）を入れるかどうかです。yesで尋ねずに入れ、noで入れません。省くと、ターミナルの前の方に1つずつ尋ねます")
@@ -285,11 +302,17 @@ func parseSetup(args []string) (setupOptions, error) {
 	if err := checkInstallTools(o.installTools); err != nil {
 		return o, err
 	}
+	if err := checkCalendarAccount(o.calendar); err != nil {
+		return o, err
+	}
 	if (o.clientID == "") != (o.clientSecret == "") {
 		return o, errors.New("OAuthクライアントのIDとシークレットは、2つそろえて渡してください")
 	}
 	if o.githubOrg != "" && !githubName.MatchString(o.githubOrg) {
 		return o, fmt.Errorf("%sは、GitHubの組織の名前として使えません。英数字とハイフンで書いてください", o.githubOrg)
+	}
+	if o.source != "" && !filepath.IsAbs(o.source) {
+		return o, errors.New("ソースの場所は、絶対パスで指定してください")
 	}
 	if o.windowsSource != "" && !filepath.IsAbs(o.windowsSource) {
 		return o, errors.New("Windowsのソースの場所は、絶対パスで指定してください")
@@ -299,22 +322,34 @@ func parseSetup(args []string) (setupOptions, error) {
 	return o, nil
 }
 
-// installBinary puts the running binary at ~/.lacia/bin/lacia, or
-// lacia.exe on Windows, keeping the one it replaces.
-func installBinary(tools *disk.Dir) (string, bool, error) {
-	target := filepath.Join(tools.Path(), installedBinary)
+// installBinary puts the running binary in the store of versions as the
+// one in use, places the launcher built beside it at ~/.local/bin/lacia,
+// and keeps a copy at ~/.lacia/bin/lacia, or lacia.exe on Windows, for
+// what calls that path, keeping the one it replaces. It reports whether
+// the binary came from elsewhere, as in an update, and whether a launcher
+// is in place.
+func installBinary(tools *disk.Dir) (target string, replaced, launcher bool, err error) {
+	target = filepath.Join(tools.Path(), installedBinary)
 	self, err := os.Executable()
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	self, err = filepath.EvalSymlinks(self)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
-	if sameBinary(target, self) {
-		return target, false, nil
+	// A binary from elsewhere counts as an update even with the same bytes,
+	// which leave the copy and lacia.previous as they are.
+	if replaced = !sameBinary(target, self); replaced && !sameContent(target, self) {
+		if err := replaceBinary(tools, self); err != nil {
+			return "", false, false, err
+		}
 	}
-	return target, true, replaceBinary(tools, self)
+	if _, err := installVersion(self); err != nil {
+		return "", replaced, false, err
+	}
+	launcher, err = placeLauncher(self)
+	return target, replaced, launcher, err
 }
 
 func sameBinary(target, self string) bool {
@@ -335,12 +370,14 @@ func copyInto(tools *disk.Dir, from, name string) error {
 	return tools.WriteFrom(name, f, 0o755)
 }
 
-// writeMachineSettings writes the settings of this machine. The choice of
+// writeMachineSettings writes the settings of this machine where they are
+// read: the file that is there, or a new one in ~/.config/lacia, or in
+// ~/.lacia/config on a machine set up before (home.File). The choice of
 // agents is kept as it was made, so that "recommended" follows the version
 // (agents.go).
-func writeMachineSettings(tools *disk.Dir, root, addr, agents string) error {
-	settings := home.Settings(os.Getenv)
-	current, err := os.ReadFile(settings.Path())
+func writeMachineSettings(root, addr, agents, source string) error {
+	path := home.Settings(os.Getenv).Path()
+	current, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -350,7 +387,15 @@ func writeMachineSettings(tools *disk.Dir, root, addr, agents string) error {
 	if addr != "" {
 		fmt.Fprintf(&b, "addr = %s\n", addr)
 	}
-	return tools.WriteFile("config/lacia.conf", []byte(b.String()+appendMachineSetting(string(current), "root = "+root)), 0o600)
+	if source != "" {
+		fmt.Fprintf(&b, "source = %s\n", settingPath(source))
+	}
+	dir, err := disk.OpenMachineSettings(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.WriteFile(filepath.Base(path), []byte(b.String()+appendMachineSetting(string(current), "root = "+root)), 0o600)
 }
 
 // Common settings need to stay above named profiles.
@@ -369,52 +414,55 @@ func appendMachineSetting(settings, line string) string {
 	return strings.TrimRight(settings, "\n") + "\n" + line + "\n"
 }
 
-func setupPackGoogleClient(ctx context.Context, tools *disk.Dir, c *serveConfig, pack *orgpack.Snapshot, fetch func(context.Context, *orgpack.Snapshot) (string, string, error)) (bool, error) {
+func setupPackGoogleClient(ctx context.Context, c *serveConfig, pack *orgpack.Snapshot, fetch func(context.Context, *orgpack.Snapshot) (string, string, error)) (bool, error) {
 	if c.value("google-client") != "" || c.value("site") != "" {
 		return false, nil
 	}
-	if _, err := tools.Lstat("config/google-client.json"); !errors.Is(err, os.ErrNotExist) {
-		return false, err
+	if fileExists(filepath.Join(filepath.Dir(home.Settings(os.Getenv).Path()), googleClientFile)) {
+		return false, nil
 	}
 	id, secret, err := fetch(ctx, pack)
 	if err != nil {
 		return false, err
 	}
-	if err := writeGoogleClient(tools, id, secret, true); err != nil {
+	if err := writeGoogleClient(id, secret, true); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
+// googleClientFile is the OAuth client lacia setup keeps beside the
+// settings of the machine.
+const googleClientFile = "google-client.json"
+
 // writeGoogleClient keeps the OAuth client of an organization outside the
-// records, and points the settings of the machine at it. The client is of
-// the desktop kind, whose secret Google does not treat as one
-// (internal/gcal), so it may come from the environment.
-func writeGoogleClient(tools *disk.Dir, id, secret string, newOnly bool) error {
-	// Checked before anything is written: a config/ made here would keep
-	// the old settings from being moved in whole (home.Moves).
-	settings := home.Settings(os.Getenv)
-	if settings.Stale() {
-		return fmt.Errorf("端末の設定が、以前のバージョンの置き場所（%s）にあります。lacia doctorに出る手順で移してから、もう1度実行してください", settings.Old)
-	}
-	current, err := os.ReadFile(settings.New)
+// records, beside the settings of the machine, and points the settings at
+// it. The client is of the desktop kind, whose secret Google does not treat
+// as one (internal/gcal), so it may come from the environment.
+func writeGoogleClient(id, secret string, newOnly bool) error {
+	path := home.Settings(os.Getenv).Path()
+	current, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	const relative = "config/google-client.json"
-	data := fmt.Sprintf(`{"installed":{"client_id":%q,"client_secret":%q,"auth_uri":"https://accounts.google.com/o/oauth2/auth","token_uri":"https://oauth2.googleapis.com/token","redirect_uris":["http://localhost"]}}`+"\n", id, secret)
-	write := tools.WriteFile
-	if newOnly {
-		write = tools.CreateNewAtomic
-	}
-	if err := write(relative, []byte(data), 0o600); err != nil {
+	dir, err := disk.OpenMachineSettings(path)
+	if err != nil {
 		return err
 	}
-	clientPath := filepath.Join(tools.Path(), filepath.FromSlash(relative))
+	defer dir.Close()
+	data := fmt.Sprintf(`{"installed":{"client_id":%q,"client_secret":%q,"auth_uri":"https://accounts.google.com/o/oauth2/auth","token_uri":"https://oauth2.googleapis.com/token","redirect_uris":["http://localhost"]}}`+"\n", id, secret)
+	write := dir.WriteFile
+	if newOnly {
+		write = dir.CreateNewAtomic
+	}
+	if err := write(googleClientFile, []byte(data), 0o600); err != nil {
+		return err
+	}
+	clientPath := filepath.Join(dir.Path(), googleClientFile)
 	line := "google-client = " + clientPath
 	if !strings.Contains(string(current), line) {
-		if err := tools.WriteFile("config/lacia.conf", []byte(appendMachineSetting(string(current), line)), 0o600); err != nil {
-			return fmt.Errorf("クライアントのファイルを %s に保存しました。%s に「%s」を追加してください。%w", clientPath, settings.New, line, err)
+		if err := dir.WriteFile(filepath.Base(path), []byte(appendMachineSetting(string(current), line)), 0o600); err != nil {
+			return fmt.Errorf("クライアントのファイルを %s に保存しました。%s に「%s」を追加してください。%w", clientPath, path, line, err)
 		}
 	}
 	fmt.Println("予定の連携に使うOAuthクライアントを、" + clientPath + "に置きました。")
@@ -480,9 +528,9 @@ func setupSummary(out io.Writer, c *serveConfig, notifier, welcome bool, talk, n
 	if !notifier {
 		fmt.Fprintln(out, "  この端末の通知で知らせを受け取りたいときは、lacia setup --notifierを実行してください。")
 	}
-	fmt.Fprintf(out, "  設定のファイルは%sに、サーバーの動きの記録（ログ）は%sにあります。\n", *c.str("config"), serveLog())
-	if c.stale {
-		fmt.Fprintln(out, "  設定のファイルは、以前のバージョンの置き場所にあります。いまのままでも動きます。新しい置き場所（~/.lacia/config）へ移すコマンドは、lacia doctorが表示します。")
+	fmt.Fprintf(out, "  設定のファイルは%sに、サーバーの動きの記録（ログ）は%sにあります。\n", *c.str("config"), serveLog(c.root))
+	if hint := oldLayoutHint(os.Getenv); hint != "" {
+		fmt.Fprintln(out, "  "+hint)
 	}
 	switch {
 	case talk != "":
@@ -547,7 +595,7 @@ var shellPATH = os.Getenv("PATH")
 // makes in ~/.local/bin, or the installed binary where it makes none.
 func commandDir() string {
 	link := filepath.Join(home.User(os.Getenv), ".local", "bin")
-	if _, err := os.Lstat(filepath.Join(link, "lacia")); err == nil {
+	if _, err := os.Lstat(filepath.Join(link, "lacia"+platform.ExeSuffix)); err == nil {
 		return link
 	}
 	return filepath.Join(home.Dir(os.Getenv), "bin")
@@ -567,5 +615,8 @@ func pathAdvice() string {
 	return fmt.Sprintf("このターミナルでは、まだlaciaのコマンドを名前で呼べません。laciaを置いた%sが、シェルのPATHに入っていないためです。次の1行を実行して、ターミナルを開き直すと、使えるようになります。\n    %s", dir, platform.CommandAdvice(dir))
 }
 
-// serveLog is where the server started at login writes.
-func serveLog() string { return filepath.Join(home.Dir(os.Getenv), "logs", "serve.log") }
+// serveLog is where the server of the records at root, started at login,
+// writes: in the lacia's local/runtime when it has one (home.Runtime).
+func serveLog(root string) string {
+	return filepath.Join(home.Runtime(os.Getenv, root), "logs", "serve.log")
+}

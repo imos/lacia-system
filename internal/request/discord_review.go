@@ -3,12 +3,12 @@ package request
 import (
 	"context"
 	"log/slog"
-	"regexp"
 	"strings"
 	"time"
 )
 
-// DiscordStartDirective introduces a line copied from the original request.
+// DiscordStartDirective is the whole reply of a review that hands the post on
+// as an ordinary request.
 const DiscordStartDirective = "[discord-start]"
 
 func (r Request) CanStartDiscordReview() bool {
@@ -18,35 +18,8 @@ func (r Request) CanStartDiscordReview() bool {
 		r.ReplyTo == "discord:"+r.DiscordSourceChannel
 }
 
-var discordQuotedLine = regexp.MustCompile(`^(「[^」]*」|『[^』]*』|"[^"]*")[。！!？?]*$`)
-
 func (r Request) acceptedDiscordReview(reply string) bool {
-	if !r.CanStartDiscordReview() {
-		return false
-	}
-	mark, evidence, ok := strings.Cut(strings.TrimSpace(reply), "\n")
-	evidence = strings.TrimSpace(evidence)
-	if !ok || mark != DiscordStartDirective || evidence == "" || strings.Contains(evidence, "\n") ||
-		strings.Contains(evidence, "[discord-") {
-		return false
-	}
-	fence := ""
-	for _, line := range strings.Split(r.Text, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case fence != "":
-			if strings.HasPrefix(line, fence) {
-				fence = ""
-			}
-		case strings.HasPrefix(line, ">>>"):
-			return false // Discord quotes the rest of the message.
-		case strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~"):
-			fence = line[:3]
-		case line == evidence && !strings.HasPrefix(line, ">") && !strings.HasPrefix(line, "添付ファイル:") && !discordQuotedLine.MatchString(line):
-			return true
-		}
-	}
-	return false
+	return r.CanStartDiscordReview() && strings.TrimSpace(reply) == DiscordStartDirective
 }
 
 // startReviewedDiscordRequest saves the transition before the main conversation

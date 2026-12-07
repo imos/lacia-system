@@ -9,6 +9,7 @@ package disk
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -84,6 +85,16 @@ func (d *Dir) Close() error { return d.root.Close() }
 // Missing parent directories are made.
 func (d *Dir) WriteFile(name string, data []byte, perm os.FileMode) error {
 	return d.replace(name, bytes.NewReader(data), perm, true)
+}
+
+// WriteJSON replaces the file, as WriteFile does, with v as indented JSON
+// and a final newline, readable by its owner alone.
+func (d *Dir) WriteJSON(name string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return d.WriteFile(name, append(data, '\n'), 0o600)
 }
 
 // WriteFileNoSync replaces the file whole as WriteFile does, without waiting
@@ -221,6 +232,17 @@ func (d *Dir) Rename(oldName, newName string) error {
 		err = d.root.Rename(oldName, newName)
 	}
 	return d.fail("rename "+oldName+" to", newName, err)
+}
+
+// Symlink makes name a symbolic link to target, making the directories
+// above name when missing. The target is written as given, and may lie
+// outside the directory.
+func (d *Dir) Symlink(target, name string) error {
+	err := d.root.MkdirAll(filepath.Dir(name), d.dirMode)
+	if err == nil {
+		err = d.root.Symlink(target, name)
+	}
+	return d.fail("link", name, err)
 }
 
 // MkdirTemp makes a new directory inside dir, making dir when missing, and

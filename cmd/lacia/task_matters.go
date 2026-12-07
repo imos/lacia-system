@@ -94,8 +94,8 @@ func (c *taskCommand) listRoutineMatters(id string) error {
 	if err != nil && !(noTask && c.api != "") {
 		return err
 	}
-	if !noTask && !detail.Routine {
-		return errors.New("定期タスクのIDを指定してください")
+	if !noTask && !detail.Routine && detail.RoutineOf == "" {
+		return errors.New("定期タスクか、定期タスクのタスクのIDを指定してください")
 	}
 	var receipts []routineReceipt
 	if c.api != "" {

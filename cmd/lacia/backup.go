@@ -136,7 +136,41 @@ func runBackup(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
-	if !*force {
+	return t.takeBackup(ctx, dir, *keep, *force, false, os.Stdout)
+}
+
+const dailyBackupInterval = 24 * time.Hour
+
+func (t backupTarget) takeBackup(ctx context.Context, dir string, keep int, force, daily bool, output io.Writer) error {
+	backups, err := disk.OpenTools(dir)
+	if err != nil {
+		return err
+	}
+	defer backups.Close()
+	lock, err := backups.OpenLock("backup.lock", 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := disk.LockFile(lock, false); err != nil {
+		return fmt.Errorf("バックアップのロックを取れませんでした: %w", err)
+	}
+	if daily {
+		names, err := listBackups(dir)
+		if err != nil {
+			return err
+		}
+		if len(names) > 0 {
+			info, err := backups.Lstat(names[len(names)-1])
+			if err != nil {
+				return err
+			}
+			if now := time.Now(); !info.ModTime().After(now) && now.Sub(info.ModTime()) < dailyBackupInterval {
+				return nil
+			}
+		}
+	}
+	if !force {
 		busy, err := t.busyNow(ctx)
 		if err != nil {
 			return fmt.Errorf("サーバーが動いているかを確かめられませんでした。止めてあるときは、--forceを付けてください: %w", err)
@@ -145,11 +179,10 @@ func runBackup(args []string) error {
 			return errors.New(busy + "。会話のデータベースを書きかけのまま写さないよう、終わってから取り直してください。急ぐときは--forceを付けます")
 		}
 	}
-	backups, err := disk.OpenTools(dir)
-	if err != nil {
-		return err
-	}
-	defer backups.Close()
+	return t.writeBackup(ctx, backups, keep, output)
+}
+
+func (t backupTarget) writeBackup(ctx context.Context, backups *disk.Dir, keep int, output io.Writer) error {
 	name := backupPrefix + time.Now().Format("20060102-150405") + backupSuffix
 	partial := name + ".partial"
 	reader, writer := io.Pipe()
@@ -158,13 +191,13 @@ func runBackup(args []string) error {
 		done <- backups.WriteFrom(partial, reader, 0o600)
 		reader.Close()
 	}()
-	err = t.run(ctx, nil, writer, "exec", "deploy/"+t.deployment, "-c", t.container, "--", "tar", "-C", "/state", "-czf", "-", "home")
+	err := t.run(ctx, nil, writer, "exec", "deploy/"+t.deployment, "-c", t.container, "--", "tar", "-C", "/state", "-czf", "-", "home")
 	writer.CloseWithError(err)
 	if werr := <-done; err == nil {
 		err = werr
 	}
 	if err == nil {
-		err = checkBackup(filepath.Join(dir, partial))
+		err = checkBackup(filepath.Join(backups.Path(), partial))
 	}
 	if err != nil {
 		backups.Remove(partial)
@@ -178,10 +211,10 @@ func runBackup(args []string) error {
 	if info != nil {
 		size = info.Size()
 	}
-	fmt.Printf("%sに、サーバーの状態のバックアップを取りました（%s）。\n", filepath.Join(dir, name), byteSize(size))
-	removed, err := pruneBackups(backups, *keep)
+	fmt.Fprintf(output, "%sに、サーバーの状態のバックアップを取りました（%s）。\n", filepath.Join(backups.Path(), name), byteSize(size))
+	removed, err := pruneBackups(backups, keep)
 	for _, old := range removed {
-		fmt.Printf("古いバックアップ%sを消しました。\n", old)
+		fmt.Fprintf(output, "古いバックアップ%sを消しました。\n", old)
 	}
 	return err
 }

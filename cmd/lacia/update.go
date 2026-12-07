@@ -13,6 +13,7 @@ import (
 	"github.com/imos/lacia-system/internal/effect/disk"
 	"github.com/imos/lacia-system/internal/effect/program"
 	"github.com/imos/lacia-system/internal/home"
+	"github.com/imos/lacia-system/internal/platform"
 	"github.com/imos/lacia-system/internal/update"
 )
 
@@ -41,7 +42,10 @@ func runUpdate(args []string) error {
 	if handled, err := updateTrial(ctx, tools); handled {
 		return err
 	}
-	src := filepath.Join(tools.Path(), "src")
+	src, err := sourceDir()
+	if err != nil {
+		return err
+	}
 	if !pathExists(src) {
 		script, err := installScriptURL()
 		if err != nil {
@@ -51,8 +55,8 @@ func runUpdate(args []string) error {
 		// releases are no longer above the version in use.
 		var fixes []string
 		if update.Comparable(release) {
-			if notice, err := findUpdate(ctx, time.Now()); err == nil {
-				fixes = notice.Fixes
+			if releases, installed, err := updateFacts(ctx); err == nil {
+				fixes = update.Check(release, releases, installed).Fixes
 			}
 		}
 		if err := runInstallScript(ctx, tools, script); err != nil {
@@ -105,32 +109,29 @@ func installFromClone(ctx context.Context, src string) error {
 		return err
 	}
 	defer disk.RemoveTempDir(build)
-	// With a directory as the output, go build names the binary for the
-	// OS, as lacia or lacia.exe.
-	if err := attached(program.Go().Command(ctx, "build", "-o", build+string(filepath.Separator), "./cmd/lacia"), src); err != nil {
+	// With a directory as the output, go build names the binaries for the
+	// OS, as lacia and lacia-launcher, or with .exe. lacia setup finds the
+	// launcher beside itself.
+	packages := []string{"./cmd/lacia"}
+	if pathExists(filepath.Join(src, "cmd", "lacia-launcher")) {
+		// A clone of a version before the launcher has none to build.
+		packages = append(packages, "./cmd/lacia-launcher")
+	}
+	if err := attached(program.Go().Command(ctx, append([]string{"build", "-o", build + string(filepath.Separator)}, packages...)...), src); err != nil {
 		return fmt.Errorf("%sでlaciaをビルドできませんでした: %w", src, err)
 	}
-	entries, err := os.ReadDir(build)
-	if err != nil || len(entries) != 1 {
-		return fmt.Errorf("%sに、ビルドした実行ファイルが見つかりません: %v", build, err)
+	binary := filepath.Join(build, "lacia"+platform.ExeSuffix)
+	if !fileExists(binary) {
+		return fmt.Errorf("%sに、ビルドした実行ファイルが見つかりません", build)
 	}
-	return attached(program.Lacia(filepath.Join(build, entries[0].Name())).Command(ctx, "setup"), src)
+	return attached(program.Lacia(binary).Command(ctx, "setup"), src)
 }
 
 // explainUpdate prints what a conversation needs to tell the owner about the
 // releases above this binary. It reads, and changes nothing.
 func explainUpdate(ctx context.Context, out io.Writer, since string) error {
 	if !update.Comparable(release) {
-		if since != "" || cloneSource() == "" {
-			fmt.Fprintln(out, unreleasedBuild)
-			return nil
-		}
-		now := time.Now()
-		notice, err := findDevelopment(ctx, now)
-		if err != nil {
-			return err
-		}
-		fmt.Fprint(out, notice.Explain(now))
+		fmt.Fprintln(out, unreleasedBuild)
 		return nil
 	}
 	if since != "" && !update.Comparable(since) {
@@ -141,11 +142,14 @@ func explainUpdate(ctx context.Context, out io.Writer, since string) error {
 		return err
 	}
 	now := time.Now()
-	notice := update.Check(release, releases, installed, now)
+	notice := update.Check(release, releases, installed)
 	if since != "" {
 		notice = update.Updated(since, release, releases, installed)
 	}
 	fmt.Fprint(out, notice.Explain(now))
+	if hint := oldLayoutHint(os.Getenv); hint != "" {
+		fmt.Fprintln(out, "\n"+hint)
+	}
 	return nil
 }
 
@@ -180,10 +184,18 @@ func runUninstall(args []string) error {
 			return fmt.Errorf("%sに、コミットしていない変更があります。残すものを別の場所へ移してから実行するか、消してよろしければ--yesを付けてください", src)
 		}
 	}
-	fmt.Printf("次のものを消します。記録（%s）と、GitHubのリポジトリーは残します。\n  ログインのときにサーバーを起動する登録\n  %s\n", orNone(root), dir)
+	config := uninstalledSettings()
+	fmt.Printf("次のものを消します。記録（%s）と、その中のlocal/（状態とログを含みます）と、GitHubのリポジトリーは残します。\n  ログインのときにサーバーを起動する登録\n", orNone(root))
+	if filepath.Base(dir) == ".lacia" || os.Getenv("LACIA_HOME") == dir {
+		fmt.Println("  " + dir)
+	}
+	if config != "" {
+		fmt.Println("  " + config + "（端末の設定とログインの一覧）")
+	}
 	if commandLink != "" {
 		fmt.Println("  " + commandLink)
 	}
+	fmt.Println("  ~/.local/bin/laciaの入口と、" + home.Versions(os.Getenv) + "に置いたバージョン")
 	if notifierInstalled() {
 		fmt.Println("  " + notifierParts)
 	}
@@ -217,11 +229,40 @@ func runUninstall(args []string) error {
 			}
 		}
 	}
-	if err := disk.RemoveTools(dir); err != nil {
+	if err := removeVersions(); err != nil {
 		return err
+	}
+	if filepath.Base(dir) == ".lacia" || os.Getenv("LACIA_HOME") == dir {
+		if err := disk.RemoveTools(dir); err != nil {
+			return err
+		}
+	}
+	if config != "" {
+		h, err := disk.OpenHome()
+		if err != nil {
+			return err
+		}
+		defer h.Close()
+		if err := h.RemoveAll(filepath.Join(".config", "lacia")); err != nil {
+			return err
+		}
 	}
 	fmt.Println("消しました。記録は残っています。")
 	return nil
+}
+
+// uninstalledSettings is ~/.config/lacia when it is a directory of its own,
+// not a link to ~/.lacia/config, removed with it: the settings of
+// the machine lie there from this version on.
+func uninstalledSettings() string {
+	user := home.UserConfig(os.Getenv)
+	if os.Getenv("LACIA_CONFIG") != "" || user != filepath.Join(home.User(os.Getenv), ".config", "lacia") {
+		return ""
+	}
+	if info, err := os.Lstat(user); err != nil || !info.IsDir() {
+		return ""
+	}
+	return user
 }
 
 func orNone(s string) string {

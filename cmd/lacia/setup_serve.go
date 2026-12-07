@@ -12,9 +12,8 @@ import (
 	"github.com/imos/lacia-system/internal/home"
 )
 
-// serveLabel names the definition that starts the server at login. The
-// template registered the same one, so a machine set up from it is taken
-// over. LACIA_LABEL names another, for a trial beside a real one.
+// serveLabel names the definition that starts the server at login.
+// LACIA_LABEL names another, for a trial beside a real one.
 func serveLabel() string {
 	if label := os.Getenv("LACIA_LABEL"); label != "" {
 		return label
@@ -49,7 +48,7 @@ func keepServing(ctx context.Context, c *serveConfig, bin string, autostart, rep
 		fmt.Println("ログインのときにサーバーを起動する登録は、ありません。更新では登録を足さないので、そのままにしました。登録するときは、lacia setupを実行してください。")
 		return nil
 	}
-	tools, err := disk.OpenTools(home.Dir(os.Getenv))
+	tools, err := disk.OpenTools(home.Runtime(os.Getenv, c.root))
 	if err != nil {
 		return err
 	}
@@ -79,7 +78,7 @@ func keepServing(ctx context.Context, c *serveConfig, bin string, autostart, rep
 		}
 		return nil
 	}
-	if err := service.Start(ctx, label, func() error { return waitServing(addr) }); err != nil {
+	if err := service.Start(ctx, label, func() error { return waitServing(addr, c.root) }); err != nil {
 		return err
 	}
 	fmt.Println("わたしのサーバーを起動しました。サーバーは、このパソコンの中で動く、わたしの本体のプログラムです。ホームの画面を出し、そこに書いていただいた依頼を受け取ります。この端末にログインするたびに、自動で起動します。")
@@ -121,7 +120,7 @@ func stopForUpdate(ctx context.Context, c *serveConfig) (bool, error) {
 
 // startServing starts the registered server and waits until it answers.
 func startServing(ctx context.Context, c *serveConfig) error {
-	return osPlatform.Service.Start(ctx, serveLabel(), func() error { return waitServing(c.value("addr")) })
+	return osPlatform.Service.Start(ctx, serveLabel(), func() error { return waitServing(c.value("addr"), c.root) })
 }
 
 // drainServer asks the running server to end once its work is done, where
@@ -159,7 +158,7 @@ func drainServer(c *serveConfig) func() (func() error, error) {
 }
 
 // waitServing waits until the server answers, or says where to look.
-func waitServing(addr string) error {
+func waitServing(addr, root string) error {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		err := apiClient("http://"+addr).request(http.MethodGet, "/healthz", nil, nil, 2*time.Second)
@@ -167,7 +166,7 @@ func waitServing(addr string) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("サーバーが、20秒たっても応えませんでした。ログ（%s）を見てください: %w", serveLog(), err)
+			return fmt.Errorf("サーバーが、20秒たっても応えませんでした。ログ（%s）を見てください: %w", serveLog(root), err)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

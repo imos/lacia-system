@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -43,7 +42,7 @@ func (s *Server) trusted(r *http.Request) bool {
 // request is refused rather than let through on its host alone.
 func (s *Server) signedBySite(r *http.Request) bool {
 	g := s.ownerWebGate
-	if g == nil || g.alb == nil {
+	if g == nil {
 		return true
 	}
 	ok, failure := g.alb.Signed(r)
@@ -99,16 +98,17 @@ func (s *Server) handoffReply(id string, req request.Request) handoffReply {
 	return out
 }
 
+type handoffInput struct {
+	ID, Title, Text, From, Task string
+}
+
 // apiHandoff takes over something the chat side decided the user has to
 // deal with. The task appears at once, and the conversation here writes it
 // up. The text is what people on the chat said, so it is passed on as information,
 // not as the user's instruction. Sending the same id twice changes nothing.
 func (s *Server) apiHandoff(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ID, Title, Text, From, Task string
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	var in handoffInput
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	in.ID, in.Title, in.Text, in.From = strings.TrimSpace(in.ID), strings.TrimSpace(in.Title), strings.TrimSpace(in.Text), strings.TrimSpace(in.From)
@@ -123,37 +123,49 @@ func (s *Server) apiHandoff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "題名と、引き継ぎたい内容を書いてください"})
 		return
 	}
-	if old, ok := s.Requests.Get(handoffPrefix + in.ID); ok {
-		writeJSON(w, http.StatusOK, s.handoffReply(in.ID, old))
+	saved, created, err := s.receiveHandoff(in)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+		// Telling the caller why an ID was rejected would disclose which
+		// tasks exist or are closed.
+		slog.Info("handoff routed", "handoff", in.ID, "task", saved.TaskID, "reason", saved.HandoffReason)
+	}
+	writeJSON(w, status, s.handoffReply(in.ID, saved))
+}
+
+func (s *Server) receiveHandoff(in handoffInput) (request.Request, bool, error) {
+	// Keep the duplicate check together with task creation and receipt storage,
+	// without holding the lock while answering the caller.
+	s.handoffMu.Lock()
+	defer s.handoffMu.Unlock()
+	id := handoffPrefix + in.ID
+	if old, ok := s.Requests.Get(id); ok {
+		return old, false, nil
 	}
 	if in.From == "" {
 		in.From = s.people()
 	}
 	intro := s.peerLabel() + "からの引き継ぎです。" + in.From + "から「" + in.Title + "」という依頼がありました。\n\n"
-	if t, ok := s.handoffTarget(in.Task); ok {
-		saved, err := s.handOnto(t, handoffPrefix+in.ID, intro, in.Text)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusCreated, s.handoffReply(in.ID, saved))
-		return
+	target, reason := s.handoffTarget(in.Task)
+	if target.ID != "" {
+		saved, err := s.handOnto(target, id, intro, in.Text, reason)
+		return saved, err == nil, err
 	}
 	area, peer := s.Store.HandoffArea(), s.peerLabel()
 	t, err := s.Store.Create(task.NewTask{Area: area, Title: in.Title, Status: task.Doing, Actor: peer,
 		Body: task.Body(peer+"のレイシアからこの依頼を引き継ぎました。", "引き継いだ内容を読み、"+task.OwnerName+"にしていただくことをまとめます。")})
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+		return request.Request{}, false, err
 	}
 	text := intro + s.handoffCaution() + "\n\n" + in.Text
-	saved, _, err := s.accept(request.Request{ID: handoffPrefix + in.ID, Source: peer, From: peer + "のレイシア", TaskID: t.ID, Text: text}, area)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusCreated, s.handoffReply(in.ID, saved))
+	return s.accept(request.Request{
+		ID: id, Source: peer, From: peer + "のレイシア", TaskID: t.ID, Text: text, HandoffReason: reason,
+	}, area)
 }
 
 // handoffTextLimit bounds what the door, which checks no sender, may add to
@@ -167,17 +179,27 @@ func (s *Server) handoffCaution() string {
 // handoffTarget is the open task the chat side says a handoff belongs to.
 // The door checks no sender, so only a task that a message to the chat side
 // was about can be named; anything else becomes a new task.
-func (s *Server) handoffTarget(ref string) (task.Task, bool) {
-	t, err := s.Store.Get(strings.TrimSpace(ref))
-	if ref == "" || err != nil || t.Routine || t.Status.Closed() || s.Peer == nil {
-		return task.Task{}, false
+func (s *Server) handoffTarget(ref string) (task.Task, string) {
+	if strings.TrimSpace(ref) == "" {
+		return task.Task{}, "no_task_specified"
+	}
+	t, err := s.Store.Get(ref)
+	switch {
+	case err != nil:
+		return task.Task{}, "task_not_found"
+	case t.Routine:
+		return task.Task{}, "routine_task"
+	case t.Status.Closed():
+		return task.Task{}, "task_closed"
+	case s.Peer == nil || s.Peer.Sent == nil:
+		return task.Task{}, "peer_unavailable"
 	}
 	for _, sent := range s.Peer.Sent.Recent(0, t.ID, true) {
 		if sent.Status != request.Failed {
-			return t, true
+			return t, "prior_peer_message"
 		}
 	}
-	return task.Task{}, false
+	return task.Task{}, "no_prior_peer_message"
 }
 
 // handOnto adds a handoff to the history of a task and tells the conversation
@@ -185,7 +207,7 @@ func (s *Server) handoffTarget(ref string) (task.Task, bool) {
 // conversation gets the handoff. The status stays as it is either way. The
 // history comes first: sending again after a failure may repeat the entry,
 // but never loses it.
-func (s *Server) handOnto(t task.Task, id, intro, text string) (request.Request, error) {
+func (s *Server) handOnto(t task.Task, id, intro, text, reason string) (request.Request, error) {
 	if len(text) > handoffTextLimit {
 		return request.Request{}, fmt.Errorf("すでにあるタスクに引き継ぐ内容は、%sまでにしてください", task.HumanSize(handoffTextLimit))
 	}
@@ -193,7 +215,7 @@ func (s *Server) handOnto(t task.Task, id, intro, text string) (request.Request,
 		return request.Request{}, err
 	}
 	s.changed()
-	req := request.Request{ID: id, Source: s.peerLabel(), From: s.peerLabel() + "のレイシア", TaskID: t.ID, StatusPolicy: request.KeepStatus,
+	req := request.Request{ID: id, Source: s.peerLabel(), From: s.peerLabel() + "のレイシア", TaskID: t.ID, StatusPolicy: request.KeepStatus, HandoffReason: reason,
 		Text: intro + s.handoffCaution() + "\n\n内容は、タスク" + t.ID + "の履歴に残してあります。タスクの状態は変えていません。\n\n" + text}
 	if label, err := s.noticeHolder(t, req); err != nil {
 		slog.Warn("tell the conversation that has the task of a handoff", "task", t.ID, "error", err)

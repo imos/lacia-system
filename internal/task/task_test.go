@@ -166,24 +166,6 @@ func TestReloadReportsProblems(t *testing.T) {
 	}
 }
 
-func TestLint(t *testing.T) {
-	bad := "## いまの状況\n\nPHP/CMS実動/公開反映/復旧手順を未実証として明示引継ぎ。\n実行環境・公開方法・復旧手順の検証。\nevent-0fdb910e72f958d0 を受領。\nreadbackして確かめました。\n"
-	got := Lint(bad)
-	text := ""
-	for _, w := range got {
-		text += w.String() + "\n"
-	}
-	for _, want := range []string{"スラッシュ", "中黒", "で終わる文", "IDやハッシュ", "英語をそのまま動詞"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("no warning about %s in:\n%s", want, text)
-		}
-	}
-	good := "## いまの状況\n\nローカル環境での移行は終わり、ブラウザーの接続も戻りました。収集は11/13(金)で、[openai/codexのIssue](https://example.com/a/b)とgo/assignを見ました。\n結果は[移行の結果](artifacts/result.md)にまとめました。`work/tasks`も確認しました。\n\n```\na/b/c・d・e の検証。\n```\n"
-	if got := Lint(good); len(got) != 0 {
-		t.Errorf("good text got warnings: %v", got)
-	}
-}
-
 func TestCheck(t *testing.T) {
 	good := Task{ID: "T1001", Status: Review, Body: "## いまの状況\n\n終わりました。\n\n## 次にすること\n\nオーナーさんに、結果を見ていただきます。\n\n## いまの資料\n\n- [結果](artifacts/a.md)\n"}
 	if w := Check(good, []string{"task.md", "log.jsonl", "notes.md", "artifacts/a.md"}); len(w) != 0 {

@@ -2,7 +2,7 @@
 {{if .Flash}}<p class="flash" role="status">{{.Flash}}</p>{{end}}
 {{template "completion-undo" .Undo}}
 <section class="head">
-<p class="crumbs">{{areaLabel .Task.Area}}{{if .Plan}} › <a href="{{projectURL .Plan.Project}}">{{.Plan.Title}}</a>{{if .Entry}}（{{len .Plan.Entries}}件のうち{{.Position}}番目）{{end}}{{end}}{{if .Parent}} › <a href="{{taskURL .Parent.ID}}">{{.Parent.ID}} {{.Parent.Title}}</a>{{end}}</p>
+<p class="crumbs">{{areaLabel .Task.Area}}{{if .Plan}} › <a href="{{projectURL .Plan.Project}}">{{.Plan.Title}}</a>{{if .Entry}}（{{len .Plan.Entries}}件のうち{{.Position}}番目）{{end}}{{end}}{{if .Parent}} › <a href="{{taskURL .Parent.ID}}">{{.Parent.ID}} {{.Parent.Title}}</a>{{end}}{{if .Routine}} › <a href="{{routineURL .Routine}}">定期タスク{{.Routine}}（{{.RoutineTitle}}）</a>から{{end}}</p>
 <h1><span class="id">{{.Task.ID}}</span> {{.Task.Title}}</h1>
 {{if or (eq .ListStatus "closing") (eq .ListStatus "review")}}<form class="actions" method="post" action="/tasks/{{.Task.ID}}/status">
   <input type="hidden" name="from" value="{{.ListStatus}}">
@@ -18,7 +18,6 @@
   {{if .Task.Done}}<span>{{if eq .Task.Status "cancelled"}}取りやめ日{{else}}完了日{{end}} {{.Task.Done}}</span>{{end}}
   {{if .Task.Due}}<span>期限{{.Task.Due}}</span>{{end}}
   {{if .Task.Priority}}<span>優先度{{.Task.Priority}}</span>{{end}}
-  {{if .Conditions.ReadyReviewPending}}<span>見直しています</span>{{end}}
   {{if .Task.ReadySince}}<span class="resume">{{.Task.ReadySince}}に、着手できるようになりました</span>{{end}}
   {{if .Task.StoppedAt}}<span class="resume">短い間に書き込みを繰り返した呼び出し元は、{{.Task.StoppedAt}}から30分間、このタスクに書き込めません</span>{{end}}
 </p>
@@ -38,7 +37,6 @@
   {{template "task-handover-items" .Handovers}}
 </section>{{end}}
 
-{{if .Unrevised}}<section class="notice" role="status"><p>「今回したこと」が直っていないまま、状態を変えました。</p><ul>{{range .Unrevised}}<li>{{.}}</li>{{end}}</ul></section>{{end}}
 <article class="markdown">{{.Body}}</article>
 {{if .PastMaterials}}<details class="notes"><summary>これまでの資料</summary><ul>{{range .PastMaterials}}<li><a href="{{.URL}}">{{.Title}}</a> <span class="hint">最後に載っていた日時{{.At}}</span></li>{{end}}</ul></details>{{end}}
 {{if .Rounds}}<section class="rounds">
@@ -53,7 +51,7 @@
     <textarea name="text" rows="2" placeholder="このタスクについて、レイシアに頼みたいことを書いてください" required></textarea>
     <div><button class="primary" data-send-shortcut="meta" aria-keyshortcuts="Meta+Enter">依頼する</button></div>
   </form>
-  {{range .Requests}}<div class="exchange"><p class="meta"><span class="status req-{{.Status}}">{{.Label}}</span> {{clock .Created}}{{if .Sender}} レイシアの別の会話（{{.Sender}}）から{{end}}</p><p class="asked">{{.Text}}</p>{{if .Opening}}<div class="reply"><p class="meta">取りかかること</p>{{markdown .Opening}}</div>{{end}}{{if .Reply}}<div class="reply">{{if .ReplyLabel}}<p class="meta">{{.ReplyLabel}}</p>{{end}}{{markdown .Reply}}</div>{{end}}{{with .Result}}<div class="reply"><p class="meta">結果の返事</p>{{markdown .Reply}}{{if .DeliveryLabel}}<p class="hint">{{.DeliveryLabel}}</p>{{end}}</div>{{end}}{{if .DeliveryLabel}}<p class="hint">{{.DeliveryLabel}}</p>{{end}}{{if .Error}}<p class="notice">{{.Error}}</p>{{end}}</div>{{end}}
+  {{range .Requests}}<div class="exchange"><p class="meta"><span class="status req-{{.Status}}">{{.Label}}</span> {{clock .Created}}{{if .Sender}} レイシアの別の会話（{{.Sender}}）から{{end}}</p><p class="asked">{{.Text}}</p>{{if .Opening}}<div class="reply"><p class="meta">取りかかること</p>{{markdownIn $.Data.Task.Dir .Opening}}</div>{{end}}{{if .Reply}}<div class="reply">{{if .ReplyLabel}}<p class="meta">{{.ReplyLabel}}</p>{{end}}{{markdownIn $.Data.Task.Dir .Reply}}</div>{{end}}{{with .Result}}<div class="reply"><p class="meta">結果の返事</p>{{markdownIn $.Data.Task.Dir .Reply}}{{if .DeliveryLabel}}<p class="hint">{{.DeliveryLabel}}</p>{{end}}</div>{{end}}{{if .DeliveryLabel}}<p class="hint">{{.DeliveryLabel}}</p>{{end}}{{if .Error}}<p class="notice">{{.Error}}</p>{{end}}</div>{{end}}
 </section>{{end}}
 {{if .CanTellPeer}}<section class="ask">
   <h2>{{peerLabel}}のレイシアへ伝える</h2>
@@ -63,7 +61,7 @@
     <div><label><input type="checkbox" name="discord" value="1"> 返事をDiscordにも投稿する</label> <button>{{peerLabel}}へ伝える</button></div>
   </form>
   <p class="hint">入力した文は、{{label}}の会話を通さず、そのまま{{peerLabel}}のレイシアへ届けます。</p>
-  {{range .Told}}<div class="exchange"><p class="meta"><span class="status req-{{.Status}}">{{.StatusLabel}}</span> {{clock .Created}} {{.Source}}{{if .Sender}}（レイシアの別の会話{{.Sender}}から）{{end}}</p><p class="asked">{{.Text}}</p>{{if .Reply}}<div class="reply">{{if .ReplyLabel}}<p class="meta">{{.ReplyLabel}}</p>{{end}}{{markdown .Reply}}</div>{{end}}{{if .Error}}<p class="notice">{{.Error}}</p>{{end}}</div>{{end}}
+  {{range .Told}}<div class="exchange"><p class="meta"><span class="status req-{{.Status}}">{{.StatusLabel}}</span> {{clock .Created}} {{.Source}}{{if .Sender}}（レイシアの別の会話{{.Sender}}から）{{end}}</p><p class="asked">{{.Text}}</p>{{if .Reply}}<div class="reply">{{if .ReplyLabel}}<p class="meta">{{.ReplyLabel}}</p>{{end}}{{markdownIn $.Data.Task.Dir .Reply}}</div>{{end}}{{if .Error}}<p class="notice">{{.Error}}</p>{{end}}</div>{{end}}
 </section>{{end}}
 
 {{if .Artifacts}}<section>
@@ -86,8 +84,6 @@
 
 {{template "task-notes" .Notes}}
 
-{{template "task-warnings" .Warnings}}
-
 {{if .PastHandovers}}<details class="notes"><summary>過去の申し送り</summary>{{template "task-handover-items" .PastHandovers}}</details>{{end}}
 {{if .Notices}}<details class="notes"><summary>連絡</summary>{{template "task-handover-items" .Notices}}</details>{{end}}
 
@@ -108,5 +104,5 @@
 {{end}}{{end}}
 
 {{define "task-handover-items"}}
-<ul>{{range .}}<li>{{.From}}からの{{if .IsNotice}}連絡{{else}}申し送り{{end}}（<code>{{.ID}}</code>）です。宛先は<code>{{.DestinationLabel}}</code>です。{{.StatusText}}{{if .ClaimPending}}担当の更新を待っています。{{end}}{{if not .StatusAt.IsZero}}（{{clock .StatusAt}}）{{end}}{{if .RequestedAction}}<br><strong>{{.RequestedAction}}</strong>{{end}}<br><span class="hint">{{.Then}}</span></li>{{end}}</ul>
+<ul>{{range .}}<li>{{.From}}からの{{if .IsNotice}}連絡{{else}}申し送り{{end}}（<code>{{.ID}}</code>）です。宛先は<code>{{.DestinationLabel}}</code>です。{{.StatusText}}{{if .ClaimPending}}担当の更新を待っています。{{end}}{{if not .StatusAt.IsZero}}（{{clock .StatusAt}}）{{end}}<br><span class="hint">{{.Then}}</span></li>{{end}}</ul>
 {{end}}

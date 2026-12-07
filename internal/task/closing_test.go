@@ -99,7 +99,7 @@ func TestTheServerMovesAClosingTaskToReview(t *testing.T) {
 	}
 }
 
-func TestCheckTellsTheTwoWaysOfAskingApart(t *testing.T) {
+func TestCheckAsksForTheReviewer(t *testing.T) {
 	body := func(next string) string {
 		return "## ひとことで\n\n表示を直しました。\n\n## 次にすること\n\n" + next + "\n"
 	}
@@ -109,8 +109,6 @@ func TestCheckTellsTheTwoWaysOfAskingApart(t *testing.T) {
 		next   string
 		want   string
 	}{
-		{"review that only asks to confirm", Review, OwnerName + "に、結果をご確認いただきます。", "確認のお願いだけで終わっています"},
-		{"review that only asks to confirm, with a link", Review, OwnerName + "に、[結果](artifacts/result.md)をご確認ください。\n\n検証は済んでいます。", "調査や確認の答えを渡すときは、分かったことから書き始め"},
 		{"review that leads with the finding", Review, "二重になっている項目は3件でした。" + OwnerName + "、[調査結果](artifacts/result.md)を読みましたら、お知らせください。", ""},
 		{"review that names the decision in the same paragraph", Review, OwnerName + "に、結果をご確認いただきます。公開してよいかをお知らせください。", ""},
 		{"review that asks to decide", Review, OwnerName + "に、公開するかを決めていただきます。", ""},
@@ -118,8 +116,6 @@ func TestCheckTellsTheTwoWaysOfAskingApart(t *testing.T) {
 		{"review without the reviewer", Review, "結果を見て、公開するかを決めます。", "確認する方の名前"},
 		{"closing that tells what is finished", Closing, "表示を直して、本番に反映しました。結果のページで見ていただけます。", ""},
 		{"closing that asks to confirm", Closing, OwnerName + "に、反映した結果をご確認いただきます。", ""},
-		{"closing that asks to decide", Closing, "反映しました。公開の範囲を決めていただきます。", "「決めて」"},
-		{"closing that asks for a judgement", Closing, "反映しました。公開してよいか、ご判断ください。", "`review`（確認待ち）"},
 		{"closing that invites a request in a later paragraph", Closing, "反映まで済んでいます。\n\n直したいところがあれば、ご指示ください。", ""},
 	}
 	for _, test := range tests {

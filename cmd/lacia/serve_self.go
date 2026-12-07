@@ -24,7 +24,7 @@ func (s *serveRun) startSelf() error {
 	def := s.server.NightDefinition
 	at := ""
 	if def.Enabled {
-		at = def.Daily
+		at = def.At
 	}
 	state, err := s.state.MakeSub("self", 0o700)
 	if err != nil {
@@ -77,9 +77,10 @@ func (s *serveRun) startSelf() error {
 // side the notes join the conversation's files.
 func (s *serveRun) logNotices(keeper *self.Keeper) {
 	noticeLog, discordLog := *s.c.str("notice-log"), *s.c.str("discord-log")
-	if noticeLog == "" {
+	if noticeLog == "" || noticeLog == off {
 		return
 	}
+	s.server.NoticeLog = noticeLog
 	notices := s.chatLog
 	if notices == nil || path.Clean(noticeLog) != path.Clean(discordLog) {
 		notices = s.dayLog(noticeLog, daylog.Notices)
@@ -92,16 +93,10 @@ func (s *serveRun) logNotices(keeper *self.Keeper) {
 }
 
 func (s *serveRun) wireImprove(keeper *self.Keeper) {
-	queue, store := s.queue, s.store
+	queue := s.queue
 	keeper.ImproveTell = func(notice, text string) error {
 		_, _, err := queue.Add(request.Request{ID: notice, Kind: request.System, Source: improveSource, Text: text})
 		return err
-	}
-	keeper.TaskState = func(id string) string {
-		if t, err := store.Get(id); err == nil {
-			return t.Status.Label()
-		}
-		return ""
 	}
 }
 

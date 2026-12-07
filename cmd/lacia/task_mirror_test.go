@@ -103,31 +103,6 @@ created: 2026-11-18
 	}
 }
 
-func TestTaskWriteAndLintAdviseMaterialSpacing(t *testing.T) {
-	t.Setenv("LACIA_API", "")
-	t.Setenv("LACIA_TASKS", "")
-	root := t.TempDir()
-	dir := taskMirrorFixture(t, root, false)
-	draft := filepath.Join(root, "draft.md")
-	body := "## ひとことで\n\n資料をまとめました。\n\n## 次にすること\n\n案内を読みます。\n\n" +
-		"## いまの資料\n\n- [資料A](artifacts/a.md)\n\n- [資料B](artifacts/b.md)\n"
-	if err := os.WriteFile(draft, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	const advice = "「いまの資料」の資料リンクのあいだに空行があります。"
-	out, _, err := captureMirrorTask(t, "write", "--root", root, "T1001", "task.md", draft)
-	if err != nil || strings.Count(out, advice) != 1 {
-		t.Fatalf("write: %q, %v", out, err)
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, task.TaskFile)); err != nil || !strings.HasSuffix(string(data), body) {
-		t.Fatalf("write changed the body: %s, %v", data, err)
-	}
-	out, _, err = captureMirrorTask(t, "lint", "--root", root, "T1001")
-	if err != nil || strings.Count(out, advice) != 1 {
-		t.Fatalf("lint: %q, %v", out, err)
-	}
-}
-
 func TestTaskMirrorReadsServerAndFallsBackOnlyForUnavailableReads(t *testing.T) {
 	t.Setenv("LACIA_TASKS", "")
 	mirror := t.TempDir()
@@ -164,6 +139,10 @@ func TestTaskMirrorReadsServerAndFallsBackOnlyForUnavailableReads(t *testing.T) 
 		!strings.Contains(out, "  artifacts/result.md") || !strings.Contains(out, "T1003") {
 		t.Fatalf("server show = %q / %q / %v", out, warning, err)
 	}
+	var shown task.Detail
+	if out, _, err := captureMirrorTask(t, "show", "--root", mirror, "--json", "T1002"); err != nil || json.Unmarshal([]byte(out), &shown) != nil || shown.Markdown != "新しい本文です。\n" || len(shown.Children) != 1 {
+		t.Fatalf("server show --json = %q / %v", out, err)
+	}
 	if out, warning, err := captureMirrorTask(t, "show", "--root", mirror, "T1001"); err == nil || out != "" || warning != "" || !strings.Contains(err.Error(), "サーバーにありません") {
 		t.Fatalf("server 404 must not show a stale task: %q / %q / %v", out, warning, err)
 	}
@@ -174,6 +153,9 @@ func TestTaskMirrorReadsServerAndFallsBackOnlyForUnavailableReads(t *testing.T) 
 	}
 	if out, warning, err := captureMirrorTask(t, "show", "--root", mirror, "T1001"); err != nil || !strings.Contains(out, "古い本文です。") || !strings.Contains(warning, "手元にある記録") {
 		t.Fatalf("offline show = %q / %q / %v", out, warning, err)
+	}
+	if out, _, err := captureMirrorTask(t, "show", "--root", mirror, "--json", "T1001"); err != nil || json.Unmarshal([]byte(out), &shown) != nil || !strings.Contains(shown.Markdown, "古い本文です。") {
+		t.Fatalf("offline show --json = %q / %v", out, err)
 	}
 	if err := runTask([]string{"note", "--root", mirror, "T1001", "書き込まない"}); err == nil {
 		t.Fatal("offline write unexpectedly succeeded")
@@ -210,4 +192,97 @@ func captureMirrorTask(t *testing.T, args ...string) (string, string, error) {
 		t.Fatal(err)
 	}
 	return string(stdout), string(stderr), runErr
+}
+
+// Creating a task and writing a note leave the whole write to the server, so
+// the records here are not read for them: a broken task here is not reported
+// and an old format is still refused.
+func TestTaskServerWritesDoNotReadTheRecordsHere(t *testing.T) {
+	t.Setenv("LACIA_TASKS", "")
+	t.Setenv("LACIA_ACTOR", "")
+	mirror := t.TempDir()
+	taskMirrorFixture(t, mirror, true)
+	broken := filepath.Join(mirror, "areas", "work", "tasks", "2026-11", "T1009")
+	if err := os.MkdirAll(broken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, "task.md"), []byte("---\nid: [\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	var bodies []map[string]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]string
+		json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/api/tasks":
+			bodies = append(bodies, in)
+			json.NewEncoder(w).Encode(task.Task{ID: "T1010", Dir: "areas/work/tasks/2026-12/T1010"})
+		case r.Method == "POST" && r.URL.Path == "/api/tasks/T1001":
+			bodies = append(bodies, in)
+			json.NewEncoder(w).Encode(map[string]any{"task": task.Task{ID: "T1001", Status: task.Doing}})
+		case r.Method == "GET" && r.URL.Path == "/api/tasks/T1001":
+			json.NewEncoder(w).Encode(task.Task{ID: "T1001", Status: task.Doing})
+		default:
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"error":"受け付けません。"}`)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("LACIA_API", server.URL)
+
+	if out, warning, err := captureMirrorTask(t, "new", "--root", mirror, "--area", "work", "--title", "新しいタスク"); err != nil || warning != "" || out != "T1010を作りました: areas/work/tasks/2026-12/T1010/task.md\n" {
+		t.Fatalf("new = %q / %q / %v", out, warning, err)
+	}
+	if out, warning, err := captureMirrorTask(t, "note", "--root", mirror, "T1001", "サーバーに書きます。"); err != nil || warning != "" || out != "履歴に書きました。\n" {
+		t.Fatalf("note = %q / %q / %v", out, warning, err)
+	}
+	if len(bodies) != 2 || bodies[0]["title"] != "新しいタスク" || bodies[0]["actor"] != "" || bodies[1]["log"] != "サーバーに書きます。" {
+		t.Fatalf("sent %v", bodies)
+	}
+	if _, _, err := captureMirrorTask(t, "note", "--root", mirror, "T1002", "拒まれます。"); err == nil || !strings.Contains(err.Error(), "受け付けません") {
+		t.Fatalf("a refused note must fail: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mirror, "areas", "work", "tasks", "2026-11", "T1002")); !os.IsNotExist(err) {
+		t.Fatalf("a refused note was written here: %v", err)
+	}
+	// Reading the records here still reports the broken task.
+	server.Close()
+	if _, warning, err := captureMirrorTask(t, "list", "--root", mirror); err != nil || !strings.Contains(warning, "読み込めないタスクがあります") {
+		t.Fatalf("offline list = %q / %v", warning, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(mirror, task.ConfigFile), []byte(`{"format":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := captureMirrorTask(t, "note", "--root", mirror, "T1001", "古い形式です。"); err == nil {
+		t.Fatal("an old format must be refused before sending")
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("an old format reached the server: %v", bodies)
+	}
+}
+
+// lint goes on past an ID that cannot be found, and still fails for it.
+func TestTaskLintChecksTheTasksFoundAndReportsTheMissing(t *testing.T) {
+	t.Setenv("LACIA_API", "")
+	t.Setenv("LACIA_TASKS", "")
+	root := t.TempDir()
+	first := taskMirrorFixture(t, root, false)
+	second := filepath.Join(filepath.Dir(first), "T1002")
+	if err := os.MkdirAll(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\nid: T1002\ntitle: 2つめ\nstatus: todo\ncreated: 2026-11-18\n---\n\n本文です。\n"
+	if err := os.WriteFile(filepath.Join(second, "task.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := captureMirrorTask(t, "lint", "--root", root, "T1001", "T9999", "T1002")
+	if err == nil || !strings.Contains(err.Error(), "T9999") {
+		t.Fatalf("a missing ID must fail: %v", err)
+	}
+	if !strings.Contains(out, "T1001: ") || !strings.Contains(out, "T1002: ") {
+		t.Fatalf("the tasks found were not all checked: %q", out)
+	}
 }

@@ -206,36 +206,21 @@ func (f *Fetcher) Once(ctx context.Context) error {
 		} else if reader.denied {
 			err = errCalendarAccess
 		}
-		if err != nil && !old.Direct {
-			direct = false
-		}
 		if err == nil {
 			slog.Info("calendar source fetched", "account", entry.Account, "calendar_id", entry.CalendarID, "updated_at", source["updated_at"], "events", len(source["events"].([]map[string]any)))
-		}
-		if err != nil {
+			source["range_start"], source["range_end"] = from.Format(time.DateOnly), to.Format(time.DateOnly)
+		} else {
 			slog.Warn("calendar fetch", "account", entry.Account, "error", err)
 			if firstErr == nil {
 				firstErr = err
 			}
-			source = previous[key]
+			if !old.Direct {
+				direct = false
+			}
 			if errors.Is(err, errCalendarAccess) {
 				f.Forget()
-				source = emptySource(entry)
-				source["status"], source["access_revoked"] = "unavailable", true
-				source["error"] = errCalendarAccess.Error()
-			} else {
-				if source == nil {
-					source = emptySource(entry)
-				}
-				if _, ok := source["range_start"]; !ok && old.RangeStart != "" && old.RangeEnd != "" && source["status"] == "ok" {
-					source["range_start"], source["range_end"] = old.RangeStart, old.RangeEnd
-				}
-				source["status"] = "partial"
-				source["error"] = "今回は予定を読み取れませんでした。以前に取得した予定があれば、その内容を表示しています。"
 			}
-			source["complete"] = false
-		} else {
-			source["range_start"], source["range_end"] = from.Format(time.DateOnly), to.Format(time.DateOnly)
+			source = failedSource(err, entry, previous[key], old)
 		}
 		source["attempted_at"] = now.UTC().Format(time.RFC3339)
 		sources = append(sources, source)
@@ -260,6 +245,28 @@ func (f *Fetcher) Once(ctx context.Context) error {
 		f.direct.Store(true)
 	}
 	return firstErr
+}
+
+// failedSource is what the page shows of a calendar that could not be read:
+// nothing once access to it is lost, otherwise the events read before it,
+// marked partial.
+func failedSource(err error, entry calendar.ScopeEntry, before map[string]any, old snapshotFile) map[string]any {
+	source := emptySource(entry)
+	if errors.Is(err, errCalendarAccess) {
+		source["status"], source["access_revoked"] = "unavailable", true
+		source["error"] = errCalendarAccess.Error()
+	} else {
+		if before != nil {
+			source = before
+		}
+		if _, ok := source["range_start"]; !ok && old.RangeStart != "" && old.RangeEnd != "" && source["status"] == "ok" {
+			source["range_start"], source["range_end"] = old.RangeStart, old.RangeEnd
+		}
+		source["status"] = "partial"
+		source["error"] = "今回は予定を読み取れませんでした。以前に取得した予定があれば、その内容を表示しています。"
+	}
+	source["complete"] = false
+	return source
 }
 
 func emptySource(entry calendar.ScopeEntry) map[string]any {

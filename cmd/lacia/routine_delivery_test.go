@@ -99,7 +99,7 @@ func routineRecords(t *testing.T, ids ...string) string {
 	root := t.TempDir()
 	files := map[string]string{task.ConfigFile: `{"format":2,"areas":["work"]}`}
 	for _, id := range ids {
-		files["areas/work/routines/"+id+"/routine.md"] = "---\nid: " + id + "\ndaily: 09:00\n---\n確認します。\n"
+		files["areas/work/routines/"+id+"/routine.md"] = "---\nid: " + id + "\nschedule: every day 09:00\n---\n確認します。\n"
 	}
 	for name, text := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))

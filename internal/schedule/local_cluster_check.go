@@ -14,7 +14,7 @@ func LocalClusterCheckAt(now time.Time) time.Time {
 
 func IsLocalClusterJob(job Job) bool {
 	if job.ID == "" || !job.Enabled || job.Err != "" || !job.CheckResult || len(job.CheckScopes) == 0 ||
-		job.Daily != "09:00" || job.WeekdayMask != 0 || job.To != "local-codex" || job.Profile != "cluster-read" {
+		job.Schedule != "every day 09:00" || job.To != "local-codex" || job.Profile != "cluster-read" {
 		return false
 	}
 	for _, scope := range job.CheckScopes {

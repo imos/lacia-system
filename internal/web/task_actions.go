@@ -188,7 +188,7 @@ func (s *Server) apiWriteDoc(w http.ResponseWriter, r *http.Request) {
 	case task.TaskFile:
 		advice = append(advice, task.SaveAdvice(before.Body, t, s.Store.Files(t))...)
 	case task.NotesFile:
-		for _, warn := range task.LintDocument("notes", string(data)) {
+		for _, warn := range task.LintNotes(string(data)) {
 			advice = append(advice, warn.String())
 		}
 	}

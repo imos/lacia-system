@@ -19,7 +19,7 @@ func TestMigratedRoutineUsesLegacyBoundaryAndFutureSlots(t *testing.T) {
 			t.Fatalf("tick %s: %v %v", when, ids, err)
 		}
 	}
-	active := "---\nid: S1001\nlegacy_name: github\ndaily: 09:00\n---\n確認します。\n"
+	active := "---\nid: S1001\nlegacy_name: github\nschedule: every day 09:00\n---\n確認します。\n"
 	routine := "areas/work/routines/S1001/routine.md"
 	putDefinition(t, root, routine, active)
 	check("2026-11-24 09:01", 0)
@@ -27,7 +27,7 @@ func TestMigratedRoutineUsesLegacyBoundaryAndFutureSlots(t *testing.T) {
 	if ids[0] != "sched-github-2026-11-25-0900" {
 		t.Fatal(ids)
 	}
-	putDefinition(t, root, routine, "---\nid: S1001\nlegacy_name: github\ndaily: 09:00\nenabled: false\n---\n停止します。\n")
+	putDefinition(t, root, routine, "---\nid: S1001\nlegacy_name: github\nschedule: every day 09:00\nenabled: false\n---\n停止します。\n")
 	check("2026-11-26 09:00", 1)
 	putDefinition(t, root, routine, active)
 	check("2026-11-26 10:00", 1)
@@ -36,7 +36,7 @@ func TestMigratedRoutineUsesLegacyBoundaryAndFutureSlots(t *testing.T) {
 
 func TestRoutineWeekdaysAndMissedRunSurviveRetry(t *testing.T) {
 	root := newRecords(t, "S1001")
-	job := Job{ID: "S1001", Name: "S1001", LegacyName: "github", Enabled: true, Daily: "09:00", WeekdayMask: 1 << time.Monday}
+	job := Job{ID: "S1001", Name: "S1001", LegacyName: "github", Enabled: true, Schedule: "every mon 09:00"}
 	if got := job.Next(at("2026-11-24 10:00")); !got.Equal(at("2026-11-30 09:00")) {
 		t.Fatalf("next=%v", got)
 	}

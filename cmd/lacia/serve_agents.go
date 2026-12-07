@@ -54,7 +54,6 @@ func (s *serveRun) startAgents() (requestRunners, error) {
 		}
 	}
 	mainRunners, sideRunners := map[string]request.Runner{}, map[string]request.Runner{}
-	var lookupDiscordMail func(context.Context, string, string) (bool, error)
 	closeAgents := func() {}
 	if *s.c.str("claude") != "" {
 		if err := s.addClaude(mainRunners, sideRunners, env, instructions, currentInstructions); err != nil {
@@ -62,7 +61,7 @@ func (s *serveRun) startAgents() (requestRunners, error) {
 		}
 	}
 	if *s.c.str("codex") != "" {
-		if lookupDiscordMail, closeAgents, err = s.addCodex(mainRunners, sideRunners, env, instructions, currentInstructions); err != nil {
+		if closeAgents, err = s.addCodex(mainRunners, sideRunners, env, instructions, currentInstructions); err != nil {
 			return requestRunners{}, err
 		}
 	}
@@ -71,7 +70,7 @@ func (s *serveRun) startAgents() (requestRunners, error) {
 		return requestRunners{}, err
 	}
 	return requestRunners{
-		main:  s.family.withMail(routeRunner(mainRunners, defaultDestination.Kind), lookupDiscordMail),
+		main:  routeRunner(mainRunners, defaultDestination.Kind),
 		side:  routeRunner(sideRunners, defaultDestination.Kind),
 		close: closeAgents,
 	}, nil
@@ -148,7 +147,9 @@ func (s *serveRun) agentEnv() (executable string, env []string, err error) {
 	if effort := c.agentSetting("codex-effort").Parent; effort != "" {
 		env = append(env, "LACIA_CODEX_EFFORT="+effort)
 	}
-	executable, selfErr := os.Executable()
+	// The launcher rather than this version, so that the conversations
+	// keep running lacia after an update removes this version.
+	executable, selfErr := lastingSelf()
 	if selfErr != nil {
 		return executable, env, nil
 	}
@@ -236,46 +237,34 @@ func (s *serveRun) addClaude(mainRunners, sideRunners map[string]request.Runner,
 		}
 	}
 	mainRunners[caller.Claude] = withDiscordContext(claude(state, instructions, false).Run)
-	side := withDiscordContext(claude(nil, codex.SideInstructions, true).Run)
-	if *c.on("discord") {
-		review := claudecode.New(claudecode.Config{Command: command, Workspace: s.dir,
-			Model: model.Parent, Effort: effort.Parent, Instructions: discordReviewRole, Ephemeral: true, ReviewOnly: true})
-		side = withDiscordReview(side, withDiscordContext(review.Run))
-	}
-	sideRunners[caller.Claude] = side
+	sideRunners[caller.Claude] = withDiscordContext(claude(nil, codex.SideInstructions, true).Run)
 	return nil
 }
 
-// addCodex returns how the main conversation looks up mail for Discord, and
-// what closes both conversations.
-func (s *serveRun) addCodex(mainRunners, sideRunners map[string]request.Runner, env []string, instructions string, currentInstructions instructionsLoader) (func(context.Context, string, string) (bool, error), func(), error) {
+// addCodex returns what closes both conversations.
+func (s *serveRun) addCodex(mainRunners, sideRunners map[string]request.Runner, env []string, instructions string, currentInstructions instructionsLoader) (func(), error) {
 	c, queue := s.c, s.queue
 	mainState, err := s.state.MakeSub("codex", 0o700)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	sideState, err := s.state.MakeSub("codex-side", 0o700)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	model, effort := c.agentSetting("codex-model"), c.agentSetting("codex-effort")
 	sandbox := *c.str("codex-sandbox")
 	codexEnv := append(append([]string(nil), env...), rulesNoticeEnvironment(s.dir)...)
-	disabledApp := ""
-	if s.family.Mail != nil {
-		disabledApp = s.family.Mail.Connector
-	}
 	bridge := codex.New(codex.Config{Command: strings.Fields(*c.str("codex")), Workspace: s.dir, State: mainState,
 		Model: model.Parent, Effort: effort.Parent, SubagentModel: model.Child, SubagentEffort: effort.Child, Sandbox: sandbox,
-		Env: codexEnv, DisabledApp: disabledApp, CurrentInstructions: currentInstructions(instructions)})
+		Env: codexEnv, CurrentInstructions: currentInstructions(instructions)})
 	// A sub-agent finishing is told to the main conversation as a
 	// notice, queued behind anything the user is waiting for.
 	bridge.OnChild = func(c codex.Child) { enqueueChild(queue, c) }
-	s.server.ChildNotice = bridge.ChildNotice
 	go bridge.Maintain(s.ctx)
 	sideBridge := codex.New(codex.Config{Command: strings.Fields(*c.str("codex")), Workspace: s.dir, State: sideState,
 		Model: model.Parent, Effort: effort.Parent, SubagentModel: model.Child, SubagentEffort: effort.Child, Sandbox: sandbox,
-		Env: codexEnv, Ephemeral: true, Threads: 2, DisabledApp: disabledApp, CurrentInstructions: currentInstructions(codex.SideInstructions)})
+		Env: codexEnv, Ephemeral: true, Threads: 2, CurrentInstructions: currentInstructions(codex.SideInstructions)})
 	runner := func(b *codex.Bridge, fresh bool) request.Runner {
 		return func(ctx context.Context, text string) (string, string, error) {
 			res, err := runDiscordTurn(ctx, s.imageBot, request.Current(ctx), text, b.RunForImages)
@@ -289,19 +278,6 @@ func (s *serveRun) addCodex(mainRunners, sideRunners map[string]request.Runner, 
 		}
 	}
 	mainRunners[caller.Codex] = runner(bridge, false)
-	side := runner(sideBridge, true)
-	closeReview := func() {}
-	if *c.on("discord") {
-		reviewState, err := s.state.MakeSub("codex-discord-review", 0o700)
-		if err != nil {
-			bridge.Close()
-			return nil, nil, err
-		}
-		review := codex.New(codex.Config{Command: strings.Fields(*c.str("codex")), Workspace: s.dir, State: reviewState,
-			Model: model.Parent, Effort: effort.Parent, Instructions: discordReviewRole, Ephemeral: true, Threads: 1, ReviewOnly: true})
-		side = withDiscordReview(side, runner(review, true))
-		closeReview = review.Close
-	}
-	sideRunners[caller.Codex] = side
-	return bridge.LookupMail, func() { bridge.Close(); sideBridge.Close(); closeReview() }, nil
+	sideRunners[caller.Codex] = runner(sideBridge, true)
+	return func() { bridge.Close(); sideBridge.Close() }, nil
 }

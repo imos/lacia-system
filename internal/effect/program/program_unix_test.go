@@ -30,15 +30,3 @@ func TestOutput(t *testing.T) {
 		t.Errorf("error = %v; want the command and its stderr", err)
 	}
 }
-
-func TestShell(t *testing.T) {
-	t.Setenv("SHELL", "/bin/zsh")
-	if Shell().Name() != "/bin/zsh" {
-		t.Errorf("Shell() = %q, want $SHELL", Shell().Name())
-	}
-	// A relative $SHELL would be looked up in PATH, so it is not used.
-	t.Setenv("SHELL", "zsh")
-	if Shell().Name() != "/bin/sh" {
-		t.Errorf("Shell() with a relative $SHELL = %q, want /bin/sh", Shell().Name())
-	}
-}

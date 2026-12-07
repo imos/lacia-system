@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -83,7 +82,7 @@ func (s *Server) accept(req request.Request, area string) (request.Request, bool
 // FinishRoutineRequest mirrors new results to the routine history. The
 // exchange remains the source for full replies and for older requests.
 func (s *Server) FinishRoutineRequest(finished request.Request) {
-	if !task.ValidRoutineID(finished.TaskID) || finished.DiscordMail || finished.DiscordReviewReply {
+	if !task.ValidRoutineID(finished.TaskID) || finished.DiscordReviewReply {
 		return
 	}
 	original := finished
@@ -158,55 +157,14 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/tasks/"+saved.TaskID+"?flash="+url.QueryEscape("依頼を受け付けました。"+saved.TaskID+" は進行中です。"), http.StatusSeeOther)
 }
 
-// resume never accepts replacement text or routing from the caller.
-func (s *Server) resume(original, id, source string) (request.Request, bool, error) {
-	s.acceptMu.Lock()
-	defer s.acceptMu.Unlock()
-	if s.Requests == nil {
-		return request.Request{}, false, errors.New("いまは依頼を受け付けていません")
-	}
-	old, ok := s.Requests.Get(original)
-	if !ok || !old.CanResume() {
-		return request.Request{}, false, errors.New("この依頼は再開できません")
-	}
-	t, err := s.Store.Get(old.TaskID)
-	if err != nil {
-		return request.Request{}, false, err
-	}
-	if t.Status == task.Done || t.Status == task.Cancelled {
-		return request.Request{}, false, errors.New("閉じたタスクの依頼は再開できません")
-	}
-	was := ""
-	if t.Status != task.Doing {
-		was = string(t.Status)
-	}
-	saved, created, err := s.Requests.Resume(original, id, source, was, func(next request.Request) error {
-		if t.Status != task.Doing {
-			if _, _, err := s.Store.SetStatus(t.ID, task.Doing, "依頼の再開", "依頼の続きを受け付けました。"); err != nil {
-				return err
-			}
-		}
-		return s.Store.Log(t.ID, task.Event{Type: task.EventRequest, Request: next.ID, Via: "再開", Text: "依頼の続きを受け付けました（元の依頼: " + original + "、新しい依頼: " + next.ID + "）。"})
-	})
-	if err != nil {
-		return request.Request{}, false, err
-	}
-	if created {
-		s.changed()
-	}
-	return saved, created, nil
-}
-
 // apiAsk is the request form's API for commands and other clients.
 // Sending the same id twice returns the first request unchanged.
 func (s *Server) apiAsk(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID, Text, Task, Source, Area string
 		StatusPolicy                 string `json:"status_policy"`
-		Resume                       string `json:"resume"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	if in.Source == "" {
@@ -216,26 +174,12 @@ func (s *Server) apiAsk(w http.ResponseWriter, r *http.Request) {
 	if in.Task != "" && s.floodStopped(w, in.Task, sess, known) {
 		return
 	}
-	var saved request.Request
-	var created bool
-	var err error
-	if in.Resume != "" {
-		if original, ok := s.findRequest(in.Resume); ok && s.floodStopped(w, original.TaskID, sess, known) {
-			return
-		}
-		if in.Text != "" || in.Task != "" || in.Area != "" || in.StatusPolicy != "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "依頼を再開するときは元の依頼のIDを指定し、文章、タスク、領域、状態の指定は外してください"})
-			return
-		}
-		saved, created, err = s.resume(in.Resume, in.ID, in.Source)
-	} else {
-		req := request.Request{ID: in.ID, Source: in.Source, TaskID: in.Task, Text: in.Text, StatusPolicy: in.StatusPolicy}
-		if known {
-			// A conversation sent it, not the user at a keyboard.
-			req.Sender = sess.Label()
-		}
-		saved, created, err = s.accept(req, in.Area)
+	req := request.Request{ID: in.ID, Source: in.Source, TaskID: in.Task, Text: in.Text, StatusPolicy: in.StatusPolicy}
+	if known {
+		// A conversation sent it, not the user at a keyboard.
+		req.Sender = sess.Label()
 	}
+	saved, created, err := s.accept(req, in.Area)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -248,6 +192,23 @@ func (s *Server) apiAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, status, saved)
+}
+
+// oldRequestPage answers the request pages taken down on 2026-12-01 (#362).
+// The records still link to them as the source of what was decided, so the
+// link opens the request's task, or the request itself when it has none
+// (T1475).
+func (s *Server) oldRequestPage(w http.ResponseWriter, r *http.Request) {
+	saved, ok := s.findRequest(r.PathValue("id"))
+	if !ok {
+		s.fail(w, http.StatusNotFound, "その依頼は見つかりません。")
+		return
+	}
+	if saved.TaskID != "" {
+		http.Redirect(w, r, "/tasks/"+url.PathEscape(saved.TaskID), http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/api/requests/"+url.PathEscape(saved.ID), http.StatusFound)
 }
 
 func (s *Server) apiRequest(w http.ResponseWriter, r *http.Request) {

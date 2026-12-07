@@ -140,11 +140,6 @@ func (sc *serveSchedules) submit(id string, job schedule.Job) error {
 	queue, dispatch, runs := sc.queue, sc.dispatch, sc.runs
 	job.ExplicitMatters = *sc.c.on("routine-explicit-matters") && job.ID != ""
 
-	// Once the server reads the calendars itself, the Codex job that
-	// used to produce the same file must not overwrite it.
-	if job.OccurrenceName() == "calendar" && sc.calendarIsDirect() {
-		return nil
-	}
 	if restored, err := restoreScheduledExecution(queue, dispatch, runs, id, time.Now()); restored || err != nil {
 		return err
 	}
@@ -203,7 +198,7 @@ func (sc *serveSchedules) prompt(id string, job schedule.Job) string {
 	}
 	collected := sc.actions.collects(job)
 	return job.Prompt + job.Late + schedule.SituationIn(sc.dir, *sc.c.str("now"), time.Now(), sc.store.Location()) +
-		job.TaskInstruction(sc.dir, collected) + job.ReportInstruction(id, collected) + sc.actions.instruction(job)
+		sc.actions.taskInstruction(job, sc.dir, collected, job.Slot) + job.ReportInstruction(id, collected) + sc.actions.instruction(job)
 }
 
 // settle writes what the runs that finished did.

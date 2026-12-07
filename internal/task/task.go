@@ -117,9 +117,8 @@ type Task struct {
 	// Owner is the conversation working on the task while it is "doing",
 	// such as "local-claude". OwnerSession is its key in the registry of
 	// conversations.
-	Owner         string
-	OwnerSession  string
-	OwnerHandover string `json:"-"` // handover that gave the current owner the task
+	Owner        string
+	OwnerSession string
 	// Keeper is the conversation the user put in charge of the task. Unlike
 	// Owner, it stays while the task waits or is in review (keeper.go).
 	Keeper        string
@@ -129,8 +128,12 @@ type Task struct {
 	// in; it is not written to the file.
 	Blockers []string
 
-	Timezone       string // resolved repository zone, supplied by the store, not persisted
-	Routine        bool   // the task of a routine, kept in its directory (see routine_task.go)
+	Timezone string // resolved repository zone, supplied by the store, not persisted
+	Routine  bool   // the task of a routine, kept in its directory (see routine_task.go)
+	// RoutineOf names the routine whose own task this ordinary task is
+	// (front matter "routine"). A routine has at most one open such task
+	// (routine_own.go).
+	RoutineOf      string
 	routineActions routineActionState
 	Area           string    // "work", "personal", ...
 	Dir            string    // directory relative to the repository root
@@ -170,7 +173,7 @@ func (t Task) StartsWhenReady() bool {
 	return err == nil
 }
 
-var knownKeys = []string{"id", "title", "status", "created", "done", "due", "parent", "priority", "project", "resume_on", "review_at", "after", "after_run", "after_run_since", "on_ready", "ready_since", "ready_run_ref", "stopped_at", "owner", "owner_session", "keeper", "keeper_session", ownerHandoverField, "recheck_every", "recheck_until", "recheck_asked", "recheck_missed", "recheck_last"}
+var knownKeys = []string{"id", "title", "status", "created", "done", "due", "parent", "priority", "project", "resume_on", "review_at", "after", "after_run", "after_run_since", "on_ready", "ready_since", "ready_run_ref", "stopped_at", "owner", "owner_session", "keeper", "keeper_session", ownerHandoverField, "recheck_every", "recheck_until", "recheck_asked", "recheck_missed", "recheck_last", "routine"}
 
 var (
 	idPattern    = regexp.MustCompile(`^[A-Z][0-9]{1,6}$`)
@@ -205,9 +208,9 @@ func parseTask(d Doc, routine bool) (Task, error) {
 		OnReady:       d.Get("on_ready"),
 		ReadySince:    d.Get("ready_since"),
 		StoppedAt:     d.Get("stopped_at"),
+		RoutineOf:     d.Get("routine"),
 		Owner:         d.Get("owner"),
 		OwnerSession:  d.Get("owner_session"),
-		OwnerHandover: d.Get(ownerHandoverField),
 		Keeper:        d.Get("keeper"),
 		KeeperSession: d.Get("keeper_session"),
 		Body:          d.Body,
@@ -223,22 +226,15 @@ func parseTask(d Doc, routine bool) (Task, error) {
 	}
 	// What the server wrote is read leniently: a count nobody can read is none.
 	t.RecheckMissed, _ = strconv.Atoi(d.Get("recheck_missed"))
-	if routine {
+	collects := routine || t.RoutineOf != ""
+	if collects {
 		state, err := readRoutineActions(d)
 		if err != nil {
 			return t, err
 		}
 		t.routineActions = state
 	}
-	for _, f := range d.Fields {
-		known := routine && f.Key == routineActionsField
-		for _, k := range knownKeys {
-			known = known || f.Key == k
-		}
-		if !known {
-			t.Unknown = append(t.Unknown, f.Key)
-		}
-	}
+	t.Unknown = unknownKeys(d, collects)
 	switch {
 	case !ValidID(t.ID):
 		return t, fmt.Errorf("id %qがタスクのIDの形になっていません", t.ID)
@@ -250,6 +246,8 @@ func parseTask(d Doc, routine bool) (Task, error) {
 		return t, fmt.Errorf("%s: titleが空です", t.ID)
 	case !t.Status.Valid():
 		return t, fmt.Errorf("%s: status %qは使えません。%sのどれかにしてください", t.ID, t.Status, StatusNames)
+	case t.RoutineOf != "" && (routine || !ValidRoutineID(t.RoutineOf)):
+		return t, fmt.Errorf("%s: routineには、このタスクを持つ定期タスクのIDを指定してください", t.ID)
 	case !datePattern.MatchString(t.Created):
 		return t, fmt.Errorf("%s: created %qがYYYY-MM-DDの形になっていません", t.ID, t.Created)
 	}
@@ -284,6 +282,22 @@ func parseTask(d Doc, routine bool) (Task, error) {
 		return t, fmt.Errorf("%s: parent %qがタスクのIDの形になっていません", t.ID, t.Parent)
 	}
 	return t, nil
+}
+
+// unknownKeys lists the front matter fields lacia does not define. The
+// gathered items of a routine are known where a routine collects them.
+func unknownKeys(d Doc, collects bool) []string {
+	var out []string
+	for _, f := range d.Fields {
+		known := collects && f.Key == routineActionsField
+		for _, k := range knownKeys {
+			known = known || f.Key == k
+		}
+		if !known {
+			out = append(out, f.Key)
+		}
+	}
+	return out
 }
 
 func runRegisteredAt(value string) (time.Time, bool) {
@@ -324,7 +338,7 @@ func (t Task) HasReadyConditions() bool {
 // The task of a routine waits for the next run, which the routine itself
 // schedules.
 func (t Task) MissingWaitingCondition(hasLiveCondition bool) bool {
-	return t.Status == Waiting && !t.Routine && !t.HasReadyConditions() && !hasLiveCondition
+	return t.Status == Waiting && !t.Routine && t.RoutineOf == "" && !t.HasReadyConditions() && !hasLiveCondition
 }
 
 const WaitingConditionWarning = "再開条件が未登録です。いつ、何がそろえば戻るのかを登録してください。確かめようのない待ちには、「要対応」へ出す日時（review_at）を入れます。"
@@ -369,6 +383,34 @@ func lastConditionError(id, key string) error {
 		ErrWaitingNeedsCondition, id, key, id, waitingConditionHelp(id))
 }
 
+// ErrAwaitsUserWithDate is returned when a task the owner is to look at now
+// would keep a date that has not come. Such a task is in the attention list
+// already, while the date tells the owner it is not yet.
+var ErrAwaitsUserWithDate = errors.New("確認待ちと完了確認待ちのタスクには、まだ来ていない日時の指定を残せません")
+
+// pendingDate returns the first of resume_on and review_at that has not come.
+func pendingDate(doc *Doc, loc *time.Location, now time.Time) (key, value string) {
+	for _, key := range []string{"resume_on", "review_at"} {
+		value := doc.Get(key)
+		if when, err := parseWhenIn(value, loc); value != "" && err == nil && when.After(now) {
+			return key, value
+		}
+	}
+	return "", ""
+}
+
+// awaitsUserWithDate says why a task cannot be in status with the date of key
+// and how to fix it. pending tells a date already stored from one being set.
+func awaitsUserWithDate(id string, status Status, key, value string, pending bool) error {
+	why := fmt.Sprintf("%sは「%s」にすると、すぐ「要対応」に並びます。まだ来ていない日時（%s %s）が残ると、画面にはその日時まで要対応ではないように出てしまいます。", id, status.Label(), key, value)
+	if !pending {
+		return fmt.Errorf("%w。%s\n- いま見ていただくなら、日時の指定は要りません。\n- その日時まで待ってから見ていただくなら、lacia task set %[3]s doingのあと、lacia task field %[3]s %[4]s \"%[5]s\"を実行して、lacia task set %[3]s waitingで外部待ちにします。日時が来ると、サーバーが確認待ちへ出します。",
+			ErrAwaitsUserWithDate, why, id, key, value)
+	}
+	return fmt.Errorf("%w。%s\n- いま見ていただくなら、lacia task field %[3]s %[4]sのように値を付けずに実行して指定を外し、もう1度lacia task set %[3]s %[5]sを実行します。\n- その日時まで待ってから見ていただくなら、lacia task set %[3]s waitingで外部待ちにします。日時が来ると、サーバーが確認待ちへ出します。",
+		ErrAwaitsUserWithDate, why, id, key, status)
+}
+
 // ReadyLabel is a compact description of a task's readiness conditions.
 // Keeping IDs separate lets the web view link each task and routine.
 type ReadyLabel struct {
@@ -391,6 +433,11 @@ func (t Task) ReadyLabel(checking bool) ReadyLabel {
 	// The next round is no "ready" date: RecheckLabel describes it.
 	if t.Rechecks() && t.Status == Waiting {
 		return ReadyLabel{Prefix: t.RecheckLabel()}
+	}
+	// review_at only moves a task into the attention list, where this one
+	// is already. A later resume_on still keeps it out until then.
+	if t.Status.AwaitsUser() && t.ResumeOn == "" && len(t.Blockers) == 0 && t.AfterRun == "" {
+		return ReadyLabel{Prefix: "日時の指定（" + strings.Replace(t.ReviewAt, "T", " ", 1) + "）が残っていますが、このタスクはもう要対応です"}
 	}
 	label := ReadyLabel{Blockers: t.Blockers, Suffix: "要対応"}
 	if t.StartsWhenReady() {
@@ -515,4 +562,9 @@ func FormatWhenIn(when time.Time, loc *time.Location) string {
 func (t Task) Slug() string {
 	name := t.Dir[strings.LastIndex(t.Dir, "/")+1:]
 	return strings.TrimPrefix(strings.TrimPrefix(name, t.ID), "-")
+}
+
+// ReadyWake describes the conditions a wake just consumed.
+type ReadyWake struct {
+	Text string
 }

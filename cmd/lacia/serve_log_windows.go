@@ -35,7 +35,9 @@ func prepareServe(args []string) ([]string, func(), error) {
 // Task Scheduler does not redirect standard streams to a log file. Keep a
 // local copy of the server's diagnostics, in the same place as on macOS.
 func openWindowsServeLog() (*os.File, error) {
-	tools, err := disk.OpenTools(home.Dir(os.Getenv))
+	// Task Scheduler starts the server in its records (serveDefinition).
+	root, _ := os.Getwd()
+	tools, err := disk.OpenTools(home.Runtime(os.Getenv, root))
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +79,11 @@ func prepareWindowsServe(args []string) ([]string, error) {
 		return nil, err
 	}
 	// Keep the owner's normal PATH and make the installed lacia visible to
-	// the agents that the scheduled server starts.
+	// the agents that the scheduled server starts: the launcher in
+	// ~/.local/bin, where there is one, before the binary itself.
 	path := filepath.Dir(file) + string(os.PathListSeparator) + os.Getenv("PATH")
+	if fileExists(filepath.Join(userBin(), "lacia.exe")) {
+		path = userBin() + string(os.PathListSeparator) + path
+	}
 	return args, os.Setenv("PATH", path)
 }

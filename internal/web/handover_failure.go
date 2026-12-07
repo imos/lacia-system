@@ -8,6 +8,8 @@ import (
 
 	"github.com/imos/lacia-system/internal/caller"
 	"github.com/imos/lacia-system/internal/handover"
+	"github.com/imos/lacia-system/internal/self"
+	"github.com/imos/lacia-system/internal/task"
 )
 
 const deliveryFailed = "delivery_failed"
@@ -59,7 +61,7 @@ func (s *Server) processHandoverFailure(item handover.Handover, now time.Time) b
 		}
 		return true
 	}
-	if item.FailureFor != "" {
+	if item.OneWay() {
 		if !item.Closed() && (item.Stale(now) || !item.Started.IsZero() && now.Sub(item.Started) >= handover.AckWithin) {
 			s.skipHandover(item, now, "送り手へのお知らせが届いたか確かめられませんでした。")
 		}
@@ -73,7 +75,7 @@ func (s *Server) completeHandoverFailure(item handover.Handover) error {
 	if err := s.recordHandoverIssue(item, deliveryFailed, why); err != nil {
 		return err
 	}
-	if item.FailureFor == "" {
+	if !item.OneWay() {
 		if err := s.queueHandoverFailureNotice(item, why); err != nil {
 			return err
 		}
@@ -89,26 +91,79 @@ func (s *Server) completeHandoverFailure(item handover.Handover) error {
 }
 
 func (s *Server) queueHandoverFailureNotice(item handover.Handover, why string) error {
+	_, err := s.queueSenderNotice(item, false, why)
+	return err
+}
+
+// queueSenderNotice tells the sender of item, when its conversation is
+// still running, that item could not be delivered or, with unread, that
+// it has not been read yet. It does nothing for a sender that has ended.
+func (s *Server) queueSenderNotice(item handover.Handover, unread bool, why string) (bool, error) {
 	t, err := s.Store.Get(item.TaskID)
 	if err != nil || t.Status.Closed() || item.FromKey == "" || s.Sessions == nil {
-		return nil
+		return false, nil
 	}
 	sender, ok := s.Sessions.Get(item.FromKey)
 	if !ok || sender.Subagent || !sender.Caller.Known() || s.Now().Sub(sender.Last) >= caller.Active || !s.reachesRunning(sender) {
-		return nil
+		return false, nil
 	}
 	next, err := s.resolveHandover(sender.Caller.Name())
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	// The state and history can be recovered independently of the outbox save.
 	// A stable ID ensures a retry preserves the same delivery reservation.
-	sum := sha256.Sum256([]byte("handover failure " + item.ID))
-	_, _, err = s.Handovers.Add(handover.Handover{
+	salt, heading := "handover failure ", handover.FailureNoticeHeading
+	if unread {
+		salt, heading = "notice unread ", handover.UnreadNoticeHeading
+	}
+	sum := sha256.Sum256([]byte(salt + item.ID))
+	_, _, err = s.storeHandover(handover.Handover{
 		ID: fmt.Sprintf("H%x", sum[:12]), TaskID: item.TaskID, Kind: handover.KindNotice,
 		Next: next, From: "レイシア", Conversation: sender.Key, ConversationLabel: sender.Label(),
-		FailureFor: item.ID,
-		Then:       handover.FailureNoticeHeading + fmt.Sprintf("%s受け取りの記録は不要です。詳しい状態は `lacia wait show %s` で確かめられます。", why, item.ID),
+		FailureFor: item.ID, Unread: unread,
+		Then: heading + fmt.Sprintf("%s受け取りの記録は不要です。詳しい状態は `lacia wait show %s` で確かめられます。", why, item.ID),
 	})
-	return err
+	return err == nil, err
+}
+
+// tellUnreadNotice tells the sender once that a notice has not been read
+// in handover.UnreadAfter. The notice itself stays with its conversation.
+func (s *Server) tellUnreadNotice(item handover.Handover, now time.Time) {
+	_, changed, err := s.Handovers.Update(item.ID, func(h *handover.Handover) bool {
+		if !h.UnreadLong(now) {
+			return false
+		}
+		h.UnreadTold = now
+		return true
+	})
+	if err != nil || !changed {
+		if err != nil {
+			slog.Warn("record unread notice", "id", item.ID, "error", err)
+		}
+		return
+	}
+	why := fmt.Sprintf("タスク%sの%sは、%sへ届けてから10分たちましたが、まだ受け取りの記録がありません。宛先が読むまで残しています。急ぐときは、lacia whoで宛先の様子を確かめ、タスクの担当と相談してください。", item.TaskID, subject(item), item.DestinationLabel())
+	queued, err := s.queueSenderNotice(item, true, why)
+	if err != nil {
+		slog.Warn("tell sender of unread notice", "id", item.ID, "error", err)
+	}
+	text := fmt.Sprintf("%sは、%sへ届けてから10分たっても読まれていません。", subject(item), item.DestinationLabel())
+	if queued {
+		text += "送り手の" + item.From + "に知らせます。"
+	}
+	s.Store.Log(item.TaskID, task.Event{Type: task.EventHandover, Handover: item.ID, Text: text})
+	s.changed()
+}
+
+// noteFriction writes down, for the nightly rewrite, a place where the
+// conversations did not reach each other. The rewrite turns notes that
+// keep coming back into candidates of things to fix in the system.
+func (s *Server) noteFriction(taskID, text string) {
+	if s.Self == nil {
+		return
+	}
+	if _, err := s.Self.AddNote(self.Note{Task: taskID, Text: "会話どうしの連絡で、" + text + "（サーバーが書き留めました。仕組みで直せそうなことの材料です。）"}); err != nil {
+		slog.Warn("note friction", "task", taskID, "error", err)
+	}
 }

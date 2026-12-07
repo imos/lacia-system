@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -70,8 +69,7 @@ func (s *Server) apiCreate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Area, Title, Status, Parent, Slug, Actor string
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	sess, known := s.session(r)
@@ -105,8 +103,7 @@ func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request) {
 		Rechecked, Text string
 		ResolveMatters  []string `json:"resolve_matters"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	id := r.PathValue("id")
@@ -125,8 +122,12 @@ func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("担当する会話を特定できませんでした。CodexかClaudeの会話から実行してください")
 	case in.Claim || (known && in.Status == string(task.Doing) && warning == ""):
 		var set task.Task
+		previous, _ := s.Store.LastOwner(id)
 		if set, changed, err = s.Store.Claim(id, task.Owner{Label: sess.Label(), Session: sess.Key}, actor, in.Note); err == nil && changed && before.Status != task.Doing {
 			s.statusChanged(set, "")
+		}
+		if err == nil && changed {
+			s.tellPreviousOwner(set, previous, sess, in.Claim, in.Note)
 		}
 		warning = ""
 	case in.Keep:
@@ -139,7 +140,7 @@ func (s *Server) apiUpdate(w http.ResponseWriter, r *http.Request) {
 		// Another conversation is working on it: leave the task as it is.
 	case in.Status != "":
 		var set task.Task
-		if set, changed, err = s.Store.FinishRound(id, task.Status(in.Status), actor, in.Note); err == nil && changed {
+		if set, changed, err = s.Store.SetStatus(id, task.Status(in.Status), actor, in.Note); err == nil && changed {
 			s.statusChanged(set, "")
 		}
 	case in.Check != "":
@@ -211,14 +212,9 @@ func (s *Server) setField(id, field, value, actor string) (bool, error) {
 	return changed, err
 }
 
-// updateErrorCode lets a command tell a change refused for the body, after
-// which it shows how to write one, from a request that was wrong.
 func updateErrorCode(err error) int {
-	switch {
-	case errors.Is(err, task.ErrNotFound):
+	if errors.Is(err, task.ErrNotFound) {
 		return http.StatusNotFound
-	case errors.Is(err, task.ErrRoundUnrevised):
-		return http.StatusConflict
 	}
 	return http.StatusBadRequest
 }
@@ -241,8 +237,7 @@ func (s *Server) apiWaitingWarnings(w http.ResponseWriter, r *http.Request) {
 // note`. Like a note on a task, it says who wrote it when that is known.
 func (s *Server) apiProjectNote(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Project, Log, Actor string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	text := strings.TrimSpace(in.Log)

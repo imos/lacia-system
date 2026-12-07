@@ -206,11 +206,31 @@ func localExcluded(_ fields: [String: String], _ rules: [[String: String]]) -> B
     }}
 }
 
+// stateDirectory is where the app and lacia agent keep their state:
+// local/runtime/agent of the lacia when it has local/runtime, as lacia agent
+// decides alike, or else the place of the versions before.
+func stateDirectory(legacy: URL, repo: String?) -> URL {
+    guard let repo, !repo.isEmpty else { return legacy }
+    let runtime = URL(fileURLWithPath: repo).appendingPathComponent("local/runtime")
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: runtime.path, isDirectory: &isDirectory), isDirectory.boolValue else { return legacy }
+    let agent = runtime.appendingPathComponent("agent")
+    try? FileManager.default.createDirectory(at: agent, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    return agent
+}
+
 final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let center = UNUserNotificationCenter.current()
     let store = EKEventStore()
-    let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Lacia Notifications")
-    var configURL: URL { directory.appendingPathComponent("config.json") }
+    // The settings are read from ~/.config/lacia first, and the state from
+    // local/runtime/agent of the lacia once it has local/runtime; both
+    // fall back to the place of the versions before (docs/design/notifications.md).
+    let legacy = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Lacia Notifications")
+    var configURL: URL {
+        let user = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/lacia/notifier.json")
+        return FileManager.default.fileExists(atPath: user.path) ? user : legacy.appendingPathComponent("config.json")
+    }
+    lazy var directory: URL = stateDirectory(legacy: legacy, repo: config()?.tasks_repo)
     var ledgerURL: URL { directory.appendingPathComponent("accepted.json") }
     var ledger: [String: Double] = [:]
     var meetingPlan: [Notice] = []
@@ -717,6 +737,20 @@ if CommandLine.arguments.contains("--self-test") {
     precondition(!workSSOURLAllowed("http://localhost.example.com:8000/"))
     precondition(!workSSOURLAllowed("http://localhost:8000/other"))
     precondition(workConnectionLabel("screen_unavailable") != nil && workConnectionLabel(nil) == nil)
+    do {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("lacia-notifier-test-" + UUID().uuidString)
+        let legacy = base.appendingPathComponent("legacy")
+        let repo = base.appendingPathComponent("lacia")
+        try? FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        precondition(stateDirectory(legacy: legacy, repo: repo.path) == legacy)
+        precondition(stateDirectory(legacy: legacy, repo: nil) == legacy)
+        try? FileManager.default.createDirectory(at: repo.appendingPathComponent("local/runtime"), withIntermediateDirectories: true)
+        let agent = stateDirectory(legacy: legacy, repo: repo.path)
+        precondition(agent.path == repo.appendingPathComponent("local/runtime/agent").path)
+        let mode = (try? FileManager.default.attributesOfItem(atPath: agent.path))?[.posixPermissions] as? NSNumber
+        precondition(mode?.intValue == 0o700)
+        try? FileManager.default.removeItem(at: base)
+    }
 
     precondition(siteAllows(URL(string: defaultSite + "/tasks/T1001")!, site: nil))
     precondition(!siteAllows(URL(string: "https://example.com/")!, site: nil))

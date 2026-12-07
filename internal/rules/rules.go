@@ -25,7 +25,6 @@ import (
 	"github.com/imos/lacia-system/internal/chat"
 	"github.com/imos/lacia-system/internal/rules/docs"
 	"github.com/imos/lacia-system/internal/task"
-	"github.com/imos/lacia-system/internal/words"
 )
 
 const (
@@ -60,6 +59,10 @@ const (
 	TasksEnd     = "<!-- /tasks -->"
 	NoTasksBegin = "<!-- no-tasks -->"
 	NoTasksEnd   = "<!-- /no-tasks -->"
+	// FamilyBegin and FamilyEnd mark the lines about family life, left out
+	// where the records are for work alone (Family).
+	FamilyBegin = "<!-- family -->"
+	FamilyEnd   = "<!-- /family -->"
 )
 
 // TaskDocs are the documents about tasks alone. A repository that keeps no
@@ -71,18 +74,32 @@ var TaskDocs = []string{"tasks", "body", "projects", "waits", "sessions"}
 // empty lines in a row, one goes, so that paragraphs keep one empty line
 // between them.
 func Fit(text string, keepsTasks bool) string {
+	return cut(text, []block{{TasksBegin, TasksEnd, keepsTasks}, {NoTasksBegin, NoTasksEnd, !keepsTasks}})
+}
+
+// FitFamily keeps the lines about family life where family is true, and
+// drops the marks either way, as Fit does.
+func FitFamily(text string, family bool) string {
+	return cut(text, []block{{FamilyBegin, FamilyEnd, family}})
+}
+
+// A block is the lines between two marks, kept or dropped as a whole.
+type block struct {
+	begin, end string
+	keep       bool
+}
+
+func cut(text string, blocks []block) string {
 	lines := strings.Split(text, "\n")
 	kept := make([]string, 0, len(lines))
 	skip, dropped := false, false
 	for _, line := range lines {
-		switch strings.TrimSpace(line) {
-		case TasksBegin:
-			skip = !keepsTasks
+		mark := strings.TrimSpace(line)
+		if i := slices.IndexFunc(blocks, func(b block) bool { return b.begin == mark }); i >= 0 {
+			skip = !blocks[i].keep
 			continue
-		case NoTasksBegin:
-			skip = keepsTasks
-			continue
-		case TasksEnd, NoTasksEnd:
+		}
+		if slices.ContainsFunc(blocks, func(b block) bool { return b.end == mark }) {
 			if skip {
 				dropped = true
 			}
@@ -92,13 +109,36 @@ func Fit(text string, keepsTasks bool) string {
 		if skip {
 			continue
 		}
-		if dropped && strings.TrimSpace(line) == "" && (len(kept) == 0 || strings.TrimSpace(kept[len(kept)-1]) == "") {
+		if dropped && mark == "" && (len(kept) == 0 || strings.TrimSpace(kept[len(kept)-1]) == "") {
 			continue
 		}
 		dropped = false
 		kept = append(kept, line)
 	}
 	return strings.Join(kept, "\n")
+}
+
+// WorkUsage is what memory/profile.md says, on its line of what the records
+// are mainly for, when they are for work alone.
+const WorkUsage = "仕事用"
+
+// Family tells whether the records may speak of family life: unless the
+// owner's profile says they are for work alone. Without a repository or a
+// profile, it is true, as it was before the line existed.
+func Family(root string) bool {
+	if root == "" {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(root, "memory", "profile.md"))
+	if err != nil {
+		return true
+	}
+	for line := range strings.Lines(string(data)) {
+		if usage, ok := strings.CutPrefix(strings.TrimSpace(line), "- 主な使い道："); ok {
+			return strings.TrimSpace(usage) != WorkUsage
+		}
+	}
+	return true
 }
 
 // Without a repository, or with settings that cannot be read, KeepsTasks is
@@ -192,13 +232,10 @@ func load(root, name, owner string) (string, error) {
 			text = join(text, local)
 		}
 	}
-	if text, err = words.Fill(root, text); err != nil {
-		return "", err
-	}
 	if strings.Contains(text, SceneMark) {
 		text = strings.ReplaceAll(text, SceneMark, sceneTable(root, owner))
 	}
-	return fill(Fit(text, KeepsTasks(root)), owner), nil
+	return fill(FitFamily(Fit(text, KeepsTasks(root)), Family(root)), owner), nil
 }
 
 // sceneTable lists the documents a conversation opens when the scene comes,

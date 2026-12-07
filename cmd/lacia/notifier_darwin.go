@@ -61,15 +61,19 @@ func installNotifier(ctx context.Context, tools *disk.Dir, bin, addr string) err
 	if err := requireDeveloperTools(ctx, program.XcodeSelect(), "-p"); err != nil {
 		return err
 	}
+	return buildAndInstallNotifier(ctx, tools, bin, notifierInstalled(), "--url", "http://"+addr)
+}
+
+func buildAndInstallNotifier(ctx context.Context, tools *disk.Dir, bin string, upgrade bool, args ...string) error {
 	return withNotifierSource(tools, func(dir string) error {
 		app := filepath.Join(dir, "Lacia Notifications.app")
 		if err := manage(ctx, dir, "build", app); err != nil {
 			return err
 		}
-		if notifierInstalled() {
+		if upgrade {
 			return manage(ctx, dir, "upgrade", app)
 		}
-		if err := manage(ctx, dir, "install", app, "--lacia", bin, "--url", "http://"+addr); err != nil {
+		if err := manage(ctx, dir, append([]string{"install", app, "--lacia", bin}, args...)...); err != nil {
 			return err
 		}
 		if err := manage(ctx, dir, "start"); err != nil {
@@ -90,4 +94,14 @@ func uninstallNotifier(ctx context.Context, tools *disk.Dir) error {
 func developerToolsMissing(ctx context.Context, p program.Program) error {
 	program.XcodeSelect().Output(ctx, "", "--install")
 	return fmt.Errorf("%sを使うには、Xcodeのコマンドラインツールが要ります。入れる画面を開きました。入れ終わったら、lacia setupをもう1度実行してください", filepath.Base(p.Name()))
+}
+
+// agentService is the registration of lacia agent: none on macOS, where
+// the menu-bar app starts it.
+func agentService() string { return "" }
+
+// notifierAgent is the launchd agent of the menu-bar app that manage.py
+// registers, which lacia layout migrate stops while moving its state.
+func notifierAgent(h string) string {
+	return filepath.Join(h, "Library", "LaunchAgents", notifierLabel()+".plist")
 }

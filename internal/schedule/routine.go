@@ -109,12 +109,8 @@ func (j Job) TaskInstruction(root string, collected bool) string {
 	}
 	return fmt.Sprintf("\n\nこの定期タスクの本文（%s/task.md）には、次にすることが書いてあります。始める前に`lacia task show %s`で本文を読み、書かれていることを踏まえて進めてください。"+
 		"この回の分析結果は受付に保存します。%s"+
-		"%s、`lacia rules tasks`の「定期タスクのタスク」に従って `lacia task write %s task.md <ファイル>` で本文を書き直し、どの回の結果をもとに直したかを `lacia task note %s` で履歴に残します。"+
+		"%s、`lacia rules records`の「定期タスクのタスク」に従って `lacia task write %s task.md <ファイル>` で本文を書き直し、どの回の結果をもとに直したかを `lacia task note %s` で履歴に残します。"+
 		"状態は進行中、待機、確認待ちのどれかです。%sへの知らせ方は、この定期タスクの「伝え方」に従います。\n", dir, j.ID, body, rewrite, j.ID, j.ID, task.OwnerName)
-}
-
-func (j Job) onDay(day time.Time) bool {
-	return j.WeekdayMask == 0 || (j.WeekdayMask&(1<<day.Weekday())) != 0
 }
 
 func withEnabled(j Job) Job {
@@ -127,33 +123,5 @@ func (j Job) Next(now time.Time) time.Time {
 	if !j.Enabled || j.Err != "" {
 		return time.Time{}
 	}
-	now = now.In(j.zone())
-	if j.Every > 0 {
-		next := now
-		for range 8 * 24 * time.Hour / j.Every {
-			day := time.Date(next.Year(), next.Month(), next.Day(), 0, 0, 0, 0, j.zone())
-			candidate := day.Add((next.Sub(day)/j.Every + 1) * j.Every)
-			if tomorrow := day.AddDate(0, 0, 1); !candidate.Before(tomorrow) {
-				candidate = tomorrow
-			}
-			if at, ok := j.due(candidate, candidate.Add(-time.Second), time.Second); ok && at.Equal(candidate) {
-				return at
-			}
-			next = candidate
-		}
-		return time.Time{}
-	}
-	for delta := range 8 {
-		day := now.AddDate(0, 0, delta)
-		for _, clock := range strings.Split(j.Daily, ", ") {
-			at, _ := time.ParseInLocation(slotLayout, day.Format(time.DateOnly)+"T"+clock, j.zone())
-			if !at.After(now) {
-				continue
-			}
-			if due, ok := j.due(at, at.Add(-time.Second), time.Second); ok && due.Equal(at) {
-				return at
-			}
-		}
-	}
-	return time.Time{}
+	return j.after(now)
 }

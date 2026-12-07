@@ -56,10 +56,10 @@ func TestWrite(t *testing.T) {
 		if job.Err != "" {
 			t.Errorf("%s: %s", job.Path, job.Err)
 		}
-		got = append(got, job.ID+" "+job.Daily+" "+strconv.Itoa(int(job.WeekdayMask))+" "+strconv.FormatBool(job.Enabled))
+		got = append(got, job.ID+" "+job.Schedule+" "+strconv.FormatBool(job.Enabled))
 	}
 	// The weekly review runs on Saturday mornings only.
-	if want := []string{"S0002 10:00 0 true", "S0003 08:00 " + strconv.Itoa(1<<time.Saturday) + " true", "S0004 17:00 0 true"}; !slices.Equal(got, want) {
+	if want := []string{"S0002 every day 10:00 true", "S0003 every sat 08:00 true", "S0004 every day 17:00 true"}; !slices.Equal(got, want) {
 		t.Errorf("routines = %q, want %q", got, want)
 	}
 	for _, id := range []string{"S0002", "S0003", "S0004"} {

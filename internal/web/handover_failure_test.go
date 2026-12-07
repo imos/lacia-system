@@ -89,7 +89,7 @@ func TestSubagentRejectionClosesAndNotifiesTheExactSender(t *testing.T) {
 		t.Fatalf("notices = %+v", got)
 	}
 	notice := got[0]
-	message := handover.QueueMessage(notice, "試験担当")
+	message := handover.QueueMessage(notice, "試験担当", false)
 	if !strings.Contains(message, "受け取りの記録は不要です。") || !strings.Contains(message, "lacia wait show "+id) {
 		t.Fatalf("failure notice offered the wrong next step: %s", message)
 	}

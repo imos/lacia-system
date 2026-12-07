@@ -55,31 +55,14 @@ func TestWaitingGuidanceInStandaloneAndConnectedCLI(t *testing.T) {
 				t.Fatalf("made a task that waits with no condition: %v", err)
 			}
 
-			// A handover in the state directory is a condition the server keeps.
-			state := t.TempDir()
-			if err := os.WriteFile(filepath.Join(state, "sessions.json"), []byte("[]"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			handovers, err := handover.Open(testDir(t, filepath.Join(state, "handovers")))
+			// A handover is a condition the server keeps.
+			handovers, err := handover.Open(testDir(t, filepath.Join(t.TempDir(), "handovers")))
 			if err != nil {
 				t.Fatal(err)
 			}
 			pending, _, err := handovers.Add(handover.Handover{TaskID: id, Next: "local-codex", Then: "結果を確かめます。"})
 			if err != nil {
 				t.Fatal(err)
-			}
-			out, advice, err := captureMirrorTask(t, "set", "--root", root, "--state", state, id, "waiting")
-			if err != nil || !strings.Contains(out, "にしました") || strings.Contains(advice, task.WaitingConditionWarning) {
-				t.Fatalf("standalone set with a handover: %q %q %v", out, advice, err)
-			}
-			// Without the state directory, the same task reads as one with no condition.
-			out, _, err = captureMirrorTask(t, "lint", "--root", root, id)
-			if err != nil || !strings.Contains(out, task.WaitingConditionWarning) {
-				t.Fatalf("standalone lint: %q %v", out, err)
-			}
-			out, _, err = captureMirrorTask(t, "lint", "--root", root, "--state", state, id)
-			if err != nil || strings.Contains(out, task.WaitingConditionWarning) {
-				t.Fatalf("standalone lint with a handover: %q %v", out, err)
 			}
 			store, err := task.Open(root)
 			if err != nil {
@@ -93,6 +76,10 @@ func TestWaitingGuidanceInStandaloneAndConnectedCLI(t *testing.T) {
 			server := httptest.NewServer(handler)
 			defer server.Close()
 			t.Setenv("LACIA_API", server.URL)
+			out, advice, err := captureMirrorTask(t, "set", "--root", root, id, "waiting")
+			if err != nil || !strings.Contains(out, "にしました") || strings.Contains(advice, task.WaitingConditionWarning) {
+				t.Fatalf("connected set with a handover: %q %q %v", out, advice, err)
+			}
 			out, _, err = captureMirrorTask(t, "lint", "--root", root, id)
 			if err != nil || strings.Contains(out, task.WaitingConditionWarning) {
 				t.Fatalf("connected lint with a handover: %q %v", out, err)

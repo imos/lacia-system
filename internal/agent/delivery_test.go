@@ -251,7 +251,7 @@ func testClaudeNotice(t *testing.T, custom bool) {
 	defer w.Stop()
 	w.Tick(ctx)
 	w.Tick(ctx)
-	message := strings.ReplaceAll(queuedNoticeText, "H1", "H123456789012345678901234")
+	message := strings.ReplaceAll(queuedClaudeNoticeText, "H1", "H123456789012345678901234")
 	prompt := `Call the SendMessage tool exactly once, with to set to the exact string "uds:/tmp/cc-socks/70.sock" and message set to the text between the lines below. Do not call ListAgents. Report the SendMessage result verbatim.` + "\n---\n" + message + "\n---"
 	want := []string{"claude", "--settings", "sender-settings", "-p", "--model", "haiku", "--permission-mode", "auto", prompt}
 	if len(calls) != 1 || !slices.Equal(calls[0], want) {

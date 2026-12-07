@@ -11,30 +11,20 @@ import (
 )
 
 // SnapshotState holds the served snapshot outside the record repository,
-// in the file Name inside Dir. An older producer can still submit its
-// snapshot through the old path.
+// in the file Name inside Dir. The server writes it from the calendars it
+// reads itself.
 type SnapshotState struct {
-	Dir        *disk.Dir
-	Name       string
-	LegacyOnly bool // the operator deliberately switched back to the legacy producer
-	mu         sync.Mutex
+	Dir  *disk.Dir
+	Name string
+	mu   sync.Mutex
 }
 
 func (s *SnapshotState) Path() string { return filepath.Join(s.Dir.Path(), s.Name) }
 
-// Publish validates and guards a candidate before replacing the served file.
-// A rejected candidate leaves the last readable snapshot in place.
+// Publish stores a snapshot read by this server. The fetcher has already
+// decided which sources can be replaced and which must be retained. A
+// candidate that is invalid or not newer leaves the last snapshot in place.
 func (s *SnapshotState) Publish(candidate []byte) error {
-	return s.publish(candidate, true)
-}
-
-// PublishDirect stores a snapshot read by this server. The fetcher has
-// already decided which sources can be replaced and which must be retained.
-func (s *SnapshotState) PublishDirect(candidate []byte) error {
-	return s.publish(candidate, false)
-}
-
-func (s *SnapshotState) publish(candidate []byte, guardDrops bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -42,40 +32,14 @@ func (s *SnapshotState) publish(candidate []byte, guardDrops bool) error {
 	if err != nil {
 		return fmt.Errorf("予定のスナップショットを検証できません: %w", err)
 	}
-	if guardDrops && snapshot.DirectGoogle {
-		return fmt.Errorf("従来の予定ファイルに、直接取得を示す設定は書けません")
-	}
 	previous, err := s.Dir.ReadFile(s.Name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if old, err := validSnapshot(previous); err == nil {
-		if !snapshot.UpdatedAt.After(old.UpdatedAt) || guardDrops && old.DirectGoogle && !s.LegacyOnly {
-			return nil
-		}
-		if guardDrops {
-			candidate, _, err = Guard(previous, candidate)
-			if err != nil {
-				return err
-			}
-			if _, err := validSnapshot(candidate); err != nil {
-				return fmt.Errorf("前回の予定を保ったスナップショットを読めません: %w", err)
-			}
-		}
-	}
-	return s.Dir.WriteFile(s.Name, candidate, 0o600)
-}
-
-// Import reads a candidate when the older producer has written one.
-func (s *SnapshotState) Import(path string) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if old, err := validSnapshot(previous); err == nil && !snapshot.UpdatedAt.After(old.UpdatedAt) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	return s.Publish(data)
+	return s.Dir.WriteFile(s.Name, candidate, 0o600)
 }
 
 func validSnapshot(data []byte) (Snapshot, error) {

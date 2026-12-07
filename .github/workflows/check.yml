@@ -1,14 +1,12 @@
-# Runs on every push and pull request. The numbers of the code are shown in
+# Full platform checks for releases and manual runs. Code metrics appear in
 # the job summary; a function that newly reaches 100 lines is warned about,
 # and does not fail the check. A function that neither the program nor its
 # tests can reach fails the check.
-name: check
+name: check-full
 
 on:
-  push:
-  pull_request:
-  # The release workflow runs the same checks before it builds.
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read

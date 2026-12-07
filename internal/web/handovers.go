@@ -1,8 +1,6 @@
 package web
 
 import (
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,14 +19,14 @@ import (
 
 func (s *Server) apiAddHandover(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Task        string `json:"task"`
-		Next        string `json:"next"`
-		Kind        string `json:"kind"`
-		Then        string `json:"then"`
-		OwnerAction string `json:"owner_action"`
+		Task  string `json:"task"`
+		Next  string `json:"next"`
+		Kind  string `json:"kind"`
+		Then  string `json:"then"`
+		About string `json:"about"`
+		Do    string `json:"do"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, 400, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	t, err := s.Store.Get(in.Task)
@@ -39,6 +37,21 @@ func (s *Server) apiAddHandover(w http.ResponseWriter, r *http.Request) {
 	if t.Status.Closed() {
 		writeJSON(w, 409, map[string]string{"error": "このタスクはすでに閉じているので、申し送りを作れません"})
 		return
+	}
+	about := ""
+	if in.About != "" {
+		a, err := s.Store.Get(in.About)
+		if err != nil {
+			writeJSON(w, 404, map[string]string{"error": "--aboutに指定したタスクが見つかりません。タスクのIDを確かめてください"})
+			return
+		}
+		if in.Kind != handover.KindNotice {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "--aboutは、--noticeの連絡にだけ使えます"})
+			return
+		}
+		if a.ID != t.ID {
+			about = a.ID
+		}
 	}
 	sess, known := s.session(r)
 	actor := actorFor("", sess, known)
@@ -61,7 +74,7 @@ func (s *Server) apiAddHandover(w http.ResponseWriter, r *http.Request) {
 	if held && s.reachesRunning(holder) {
 		target = holder
 	}
-	h := handover.Handover{TaskID: t.ID, Next: next, Kind: in.Kind, Then: in.Then, OwnerAction: summary(in.OwnerAction, 300), From: actor, FromKey: sess.Key}
+	h := handover.Handover{TaskID: t.ID, Next: next, Kind: in.Kind, Then: in.Then, From: actor, FromKey: sess.Key, About: about, Do: summary(in.Do, 300)}
 	if target.Key != "" {
 		h.Conversation, h.ConversationLabel = target.Key, target.Label()
 	}
@@ -151,13 +164,19 @@ func (s *Server) addHandover(h handover.Handover) (handover.Handover, bool, erro
 		}
 		h.OwnerChanges = &n
 	}
-	item, added, err := s.Handovers.Add(h)
+	item, added, err := s.storeHandover(h)
 	if err == nil && added {
 		label := nextLabel(item.Next)
 		if item.ConversationLabel != "" {
 			label = item.ConversationLabel
 		}
-		s.Store.Log(item.TaskID, task.Event{Type: task.EventHandover, Handover: item.ID, By: item.From, Text: fmt.Sprintf("%sから%sへの%s%sを預かりました。\n%s", item.From, label, messageType(item), item.ID, summary(item.Then, 200))})
+		text := fmt.Sprintf("%sから%sへの%s%sを預かりました。\n%s", item.From, label, messageType(item), item.ID, summary(item.Then, 200))
+		if item.About != "" {
+			text = fmt.Sprintf("%sから%sへの%s%sを預かりました。用件はタスク%sです。\n%s", item.From, label, messageType(item), item.ID, item.About, summary(item.Then, 200))
+			s.Store.Log(item.About, task.Event{Type: task.EventHandover, Handover: item.ID, By: item.From,
+				Text: fmt.Sprintf("このタスクの用件で、%sから%sへの%s%sを、タスク%sあてに預かりました。\n%s", item.From, label, messageType(item), item.ID, item.TaskID, summary(item.Then, 200))})
+		}
+		s.Store.Log(item.TaskID, task.Event{Type: task.EventHandover, Handover: item.ID, By: item.From, Text: text})
 		s.changed()
 	}
 	return item, added, err
@@ -175,7 +194,7 @@ func (s *Server) apiHandovers(w http.ResponseWriter, r *http.Request) {
 	items := s.Handovers.List(func(h handover.Handover) bool {
 		to, _ := caller.ParseDestination(h.Next)
 		return (place == "" || to.Place == place || to.Place == "" && place == "local") &&
-			(id == "" || h.TaskID == id) && (all || !h.Closed())
+			(id == "" || h.TaskID == id || h.About == id) && (all || !h.Closed())
 	})
 	for i := range items {
 		items[i] = s.handoverView(r, items[i])
@@ -217,9 +236,6 @@ type handoverUpdate struct {
 	Place            string // the configured place requesting the handover
 	End              *int   // exit code of the runner's process
 	Tail             string // last words of that process
-	LaunchProfile    string `json:"launch_profile"`
-	LaunchHome       string `json:"launch_home"`
-	ExitUnobserved   bool   `json:"exit_unobserved"`
 	Via              string // where the runner delivered the continuation
 	Attempt          string // identifies a dispatch attempt across connection failures
 	TargetEnded      bool   `json:"target_ended"`
@@ -234,8 +250,7 @@ func (s *Server) apiUpdateHandover(w http.ResponseWriter, r *http.Request) {
 	s.handoverMu.Lock()
 	defer s.handoverMu.Unlock()
 	var in handoverUpdate
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	id := r.PathValue("id")
@@ -255,7 +270,7 @@ func (s *Server) apiUpdateHandover(w http.ResponseWriter, r *http.Request) {
 	case in.End != nil:
 		item, replied, err = s.recordHandoverEnd(w, r, id, in, now)
 	case in.Ack:
-		item, replied, err = s.ackHandover(w, id, sess, known, actor, in.Attempt, now)
+		item, replied, err = s.ackHandover(w, id, sess, known, actor, now)
 	case in.Cancel:
 		item, err = s.cancelHandover(id, actor)
 	default:
@@ -286,13 +301,6 @@ func (s *Server) startHandover(w http.ResponseWriter, r *http.Request, id string
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "登録した端末の認証が必要です"})
 		return handover.Handover{}, true, nil
 	}
-	if existing.Resume != nil {
-		t, err := s.Store.Get(existing.TaskID)
-		if err != nil || !matchesResumeOwner(t, existing) || in.Start != existing.Resume.Host || in.Attempt == "" || in.LaunchProfile != existing.Resume.Profile ||
-			existing.Runnable() && !s.resumeDue(existing.TaskID, now) {
-			return staleHandoverAttempt(w, existing)
-		}
-	}
 	if in.Attempt != "" && existing.Attempt == in.Attempt {
 		if existing.Runner == in.Start && (in.Place == to.Place || to.Place == "") &&
 			!existing.Closed() && !existing.Runnable() && existing.Ended.IsZero() {
@@ -316,7 +324,7 @@ func (s *Server) startHandover(w http.ResponseWriter, r *http.Request, id string
 		}
 		return staleHandoverAttempt(w, item)
 	}
-	if (existing.Next == "local-codex" || existing.Resume != nil) && !existing.IsNotice() &&
+	if existing.Next == "local-codex" && !existing.IsNotice() &&
 		len(s.Handovers.List(func(other handover.Handover) bool {
 			return other.ID != id && other.TaskID == existing.TaskID && !other.IsNotice() &&
 				!other.Closed() && !other.Runnable() && !other.Started.IsZero() && other.Ended.IsZero()
@@ -333,9 +341,6 @@ func (s *Server) startHandover(w http.ResponseWriter, r *http.Request, id string
 		// The user, or another conversation, may have taken the task
 		// up while the destination was offline.
 		t, terr := s.Store.Get(item.TaskID)
-		if item.Resume != nil && (terr != nil || !matchesResumeOwner(t, *item)) {
-			return false
-		}
 		if terr != nil || t.Status.Closed() {
 			item.State = handover.Skipped
 			item.Skipped, skipped = closedHandover, item.ID
@@ -343,7 +348,7 @@ func (s *Server) startHandover(w http.ResponseWriter, r *http.Request, id string
 		}
 		// One conversation at a time works on a task. While another
 		// is at it, the continuation waits its turn.
-		if item.Resume == nil && t.Status == task.Doing && !item.IsNotice() && (item.WaitID != "" || item.Next == "local-codex" && t.OwnerSession != "") {
+		if t.Status == task.Doing && !item.IsNotice() && (item.WaitID != "" || item.Next == "local-codex" && t.OwnerSession != "") {
 			return false
 		}
 		if item.OwnerChanges != nil {
@@ -382,7 +387,7 @@ func (s *Server) recordHandoverVia(w http.ResponseWriter, r *http.Request, id st
 			return false
 		}
 		item.Via, item.DeliveredAt = summary(in.Via, 200), now
-		if item.FailureFor != "" && item.State != handover.Cancelled {
+		if item.OneWay() && item.State != handover.Cancelled {
 			item.State, item.Skipped = handover.Notified, ""
 		}
 		return true
@@ -390,7 +395,7 @@ func (s *Server) recordHandoverVia(w http.ResponseWriter, r *http.Request, id st
 	if err == nil && item.Attempt != in.Attempt {
 		return staleHandoverAttempt(w, item)
 	}
-	if err == nil && changed && item.Resume == nil {
+	if err == nil && changed {
 		s.Store.Log(item.TaskID, task.Event{Type: task.EventHandover, Handover: item.ID, Text: fmt.Sprintf("%sの届け方を記録しました。\n%s", subject(item), item.Via)})
 		s.changed()
 	}
@@ -412,26 +417,8 @@ func (s *Server) recordHandoverEnd(w http.ResponseWriter, r *http.Request, id st
 		if item.Attempt != in.Attempt || item.Started.IsZero() || !item.Ended.IsZero() {
 			return false
 		}
-		item.Ended, item.ExitCode, item.ExitUnobserved = now, *in.End, in.ExitUnobserved
-		if len(in.LaunchProfile) == 64 {
-			if _, err := hex.DecodeString(in.LaunchProfile); err == nil && (in.LaunchHome == item.AckedHome && item.AckedHome != "" || item.Resume != nil && in.LaunchHome == item.Resume.Home && in.LaunchProfile == item.Resume.Profile) {
-				item.LaunchProfile, item.LaunchHome = in.LaunchProfile, in.LaunchHome
-			}
-		}
-		if item.Resume != nil {
-			if !item.Closed() {
-				// The task write may have survived a restart before the receipt.
-				t, err := s.Store.Get(item.TaskID)
-				if err == nil && t.Status == task.Doing && t.OwnerHandover == item.ID {
-					item.Acked, item.AckedKey, item.AckedLabel = now, t.OwnerSession, t.Owner
-					item.AckedBy, item.AckedLaunch, item.AckedHome, item.State = t.Owner, true, item.Resume.Home, handover.Acked
-					return true
-				}
-				item.State = handover.Skipped
-			}
-			return true
-		}
-		if item.FailureFor != "" && !item.Closed() {
+		item.Ended, item.ExitCode = now, *in.End
+		if item.OneWay() && !item.Closed() {
 			item.State, item.Skipped = handover.Skipped, "送り手へのお知らせを届けられませんでした。"
 		}
 		if item.Attempt != "" && item.Attempts < 2 && item.IsMacCodex() && !item.Closed() &&
@@ -448,9 +435,7 @@ func (s *Server) recordHandoverEnd(w http.ResponseWriter, r *http.Request, id st
 		return staleHandoverAttempt(w, item)
 	}
 	if err == nil && changed {
-		if item.Resume == nil && !(item.AckedLaunch && item.LaunchProfile != "" && !item.IsNotice()) {
-			s.logHandoverExit(item, in.Tail)
-		}
+		s.logHandoverExit(item, in.Tail)
 		s.tickHandoversLocked(now)
 		s.changed()
 	}
@@ -459,7 +444,7 @@ func (s *Server) recordHandoverEnd(w http.ResponseWriter, r *http.Request, id st
 
 func (s *Server) logHandoverExit(item handover.Handover, output string) {
 	entry := fmt.Sprintf("%sのために始めた会話が、終了コード%dで終わりました。", subject(item), item.ExitCode)
-	if item.FailureFor != "" {
+	if item.OneWay() {
 		entry = fmt.Sprintf("%sを送り手の会話に届けられませんでした。", subject(item))
 	}
 	if tail := summary(output, 300); tail != "" && item.Acked.IsZero() {
@@ -490,45 +475,29 @@ func (s *Server) recordHandoverTargetEnded(w http.ResponseWriter, r *http.Reques
 	return item, false, err
 }
 
-func (s *Server) ackHandover(w http.ResponseWriter, id string, sess caller.Session, known bool, actor, attempt string, now time.Time) (handover.Handover, bool, error) {
+func (s *Server) ackHandover(w http.ResponseWriter, id string, sess caller.Session, known bool, actor string, now time.Time) (handover.Handover, bool, error) {
 	item, err := s.Handovers.Get(id)
 	if err != nil {
 		return item, false, err
 	}
 	to, err := caller.ParseDestination(item.Next)
 	tried := known && item.TriedBy(sess.Key)
-	launched := known && !sess.Subagent && attempt != "" && attempt == item.Attempt &&
-		sess.Caller.Host == item.Runner && item.Conversation == "" && !item.Started.IsZero() && sess.Caller.Place != s.Place
-	home := ""
-	if launched {
-		home = handover.HomeFingerprint(sess.Caller.Agents[0].Home)
-	}
-	if item.Resume != nil && (!launched || !item.Ended.IsZero() || home != item.Resume.Home) {
-		return staleHandoverAttempt(w, item)
-	}
-	if item.Closed() || item.FailureFor != "" || err != nil || !tried && (to.Place != "" && (!known || sess.Caller.Name() != to.String()) ||
+	if item.Closed() || item.OneWay() || err != nil || !tried && (to.Place != "" && (!known || sess.Caller.Name() != to.String()) ||
 		item.Conversation != "" && item.Conversation != sess.Key) {
 		s.refuseHandoverAck(w, item, sess, actor)
 		return item, true, nil
 	}
-	guarded := item.Resume != nil || item.Next == "local-codex" && !item.IsNotice()
+	guarded := item.Next == "local-codex" && !item.IsNotice()
 	if guarded {
-		owner := task.Owner{Label: sess.Label(), Session: sess.Key}
-		var changed bool
-		var err error
-		if item.Resume != nil {
-			_, changed, err = s.Store.ResumeHandover(item.TaskID, owner, item.FromKey, actor, id, item.Resume.Claim)
-		} else {
-			_, changed, err = s.Store.ClaimHandover(item.TaskID, owner, item.FromKey, actor, id, item.OwnerChanges)
-		}
+		_, changed, err := s.Store.ClaimHandover(item.TaskID, task.Owner{Label: sess.Label(), Session: sess.Key}, item.FromKey, actor, id, item.OwnerChanges)
 		if changed {
 			s.changed()
 		}
 		if err != nil {
-			if errors.Is(err, task.ErrHandoverClosed) && item.Resume == nil {
+			if errors.Is(err, task.ErrHandoverClosed) {
 				s.skipHandover(item, now, closedHandover)
 			}
-			if errors.Is(err, task.ErrTaken) && item.Resume == nil {
+			if errors.Is(err, task.ErrTaken) {
 				s.skipHandover(item, now, task.ErrTaken.Error()+"。")
 			}
 			if errors.Is(err, task.ErrHandoverBusy) || errors.Is(err, task.ErrHandoverChanged) || errors.Is(err, task.ErrHandoverClosed) || errors.Is(err, task.ErrTaken) {
@@ -548,7 +517,6 @@ func (s *Server) ackHandover(w http.ResponseWriter, id string, sess caller.Sessi
 		item.State = handover.Acked
 		item.AckedKey = sess.Key
 		item.Acked, item.AckedBy = now, actor
-		item.AckedLaunch, item.AckedHome = launched, home
 		return true
 	})
 	if err != nil {
@@ -582,7 +550,7 @@ func (s *Server) refuseHandoverAck(w http.ResponseWriter, item handover.Handover
 	case item.State == handover.Skipped:
 		message = subject(item) + " は、見送りになりました。続きを始めないでください。"
 	case item.State == handover.Acked && item.AckedKey == sess.Key && (sess.Key != "" || item.AckedBy == actor):
-		if item.Resume != nil || item.Next == "local-codex" && !item.IsNotice() {
+		if item.Next == "local-codex" && !item.IsNotice() {
 			t, err := s.Store.Get(item.TaskID)
 			if err != nil || t.Status != task.Doing || t.OwnerSession != sess.Key {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "受け取りは記録されています。タスクの現在の担当と状態を確かめてください"})
@@ -595,6 +563,12 @@ func (s *Server) refuseHandoverAck(w http.ResponseWriter, item handover.Handover
 		}
 		item.Attempt = ""
 		writeJSON(w, http.StatusOK, item) // said twice by the same conversation
+		return
+	case item.IsNotice() && !item.OneWay() && item.State == handover.Acked &&
+		sess.Key != "" && (item.TriedBy(sess.Key) || item.Conversation == sess.Key):
+		// A notice only informs. The conversation it was meant for may
+		// read it after another one has: nothing is done twice.
+		writeJSON(w, http.StatusOK, item)
 		return
 	case !item.Acked.IsZero():
 		// Two conversations must not both do the work.
@@ -634,6 +608,9 @@ func (s *Server) handoverReportAllowed(w http.ResponseWriter, r *http.Request, i
 }
 
 func messageType(item handover.Handover) string {
+	if item.Unread {
+		return "未読のお知らせ"
+	}
 	if item.FailureFor != "" {
 		return "配達失敗のお知らせ"
 	}
@@ -719,12 +696,7 @@ func (s *Server) tickHandoversLocked(now time.Time) {
 	if s.Handovers == nil {
 		return
 	}
-	items := s.Handovers.List(nil)
-	s.tickResumptions(items, now)
-	for _, item := range items {
-		if item.Resume != nil {
-			continue
-		}
+	for _, item := range s.Handovers.List(nil) {
 		if s.processHandoverFailure(item, now) {
 			continue
 		}
@@ -739,6 +711,9 @@ func (s *Server) tickHandoversLocked(now time.Time) {
 				slog.Warn("record expired handover", "id", item.ID, "error", err)
 			}
 			continue
+		}
+		if item.UnreadLong(now) {
+			s.tellUnreadNotice(item, now)
 		}
 		if item.Unanswered(now) {
 			s.redeliver(item, now, handover.TryTimeout)
@@ -828,11 +803,6 @@ func (s *Server) recordHandoverIssue(item handover.Handover, action, why string)
 		}
 	}
 	event := task.Event{Type: task.EventHandover, Wait: item.WaitID, Handover: item.ID, Action: action, Text: why}
-	if action != deliveryFailed && item.OwnerAction != "" && item.Told.IsZero() {
-		event.Text += "\nお願いすること\n" + item.OwnerAction
-		_, _, err := s.Store.ReadyForHandover(item.TaskID, event)
-		return err
-	}
 	return s.Store.Log(item.TaskID, event)
 }
 
@@ -850,7 +820,7 @@ func (s *Server) deliverServerHandover(h handover.Handover) handover.Handover {
 		if err != nil || t.Status.Closed() || t.Status == task.Doing && h.WaitID != "" {
 			return h
 		}
-		run, _, err = s.Requests.Add(request.Request{ID: id, TaskID: h.TaskID, Kind: request.System, Source: "申し送り", Agent: to.Kind, Side: true, Text: handover.ServerPrompt(h)})
+		run, _, err = s.Requests.Add(request.Request{ID: id, TaskID: h.TaskID, Kind: request.System, Source: "申し送り", Agent: to.Kind, Side: true, Text: handover.ServerPrompt(h, task.OwnerName)})
 		if err != nil {
 			slog.Error("queue server handover", "id", h.ID, "error", err)
 			return h
@@ -891,6 +861,6 @@ func (s *Server) handoversOf(id string) []handover.Handover {
 		return nil
 	}
 	return s.Handovers.List(func(h handover.Handover) bool {
-		return h.TaskID == id && h.Resume == nil
+		return h.TaskID == id
 	})
 }

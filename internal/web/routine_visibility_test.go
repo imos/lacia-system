@@ -152,7 +152,7 @@ func TestRoutineVisibilityUsesIndependentStatesAndPastHandoffs(t *testing.T) {
 	s.RoutineActions = true
 	now := time.Date(2026, 11, 30, 10, 1, 0, 0, s.Store.Location())
 	s.Now = func() time.Time { return now }
-	job := schedule.Job{ID: "S1001", Name: "S1001", Area: "work", Title: "GitHubの確認", Enabled: true, Daily: "10:00", Slot: now.Add(-time.Minute)}
+	job := schedule.Job{ID: "S1001", Name: "S1001", Area: "work", Title: "GitHubの確認", Enabled: true, Schedule: "every day 10:00", Slot: now.Add(-time.Minute)}
 	s.Schedules = func() ([]schedule.Job, map[string]string) { return []schedule.Job{job}, nil }
 	root := s.Store.Root()
 	routinePath := filepath.Join(root, "areas/work/routines/S1001")

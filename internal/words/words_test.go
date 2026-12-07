@@ -115,10 +115,6 @@ func TestRepositoryAddsWords(t *testing.T) {
 	if err != nil || strings.Join(found(t, terms, "稟議と既定"), " ") != "「既定」 「稟議」" {
 		t.Errorf("%v, %v", found(t, terms, "稟議と既定"), err)
 	}
-	text, err := Fill(root, replaceMark)
-	if err != nil || !strings.HasSuffix(text, "| 「稟議」 | 相談する | |") {
-		t.Errorf("%q, %v", text, err)
-	}
 	for _, row := range []string{"| 「稟議」 | `[` | 相談する | |", "| 「稟議」 | `稟議` | 相談する |"} {
 		write(row)
 		if _, err := Load(root); err == nil {

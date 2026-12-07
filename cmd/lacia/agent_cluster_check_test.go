@@ -22,7 +22,7 @@ func TestClusterMorningCheckUsesSameDayAndRetainsActualTimes(t *testing.T) {
 		{Scope: "cluster:site-b/auth", Context: "context-b", Namespace: "namespace-b"},
 		{Scope: "cluster:site-c/auth", Context: "context-c", Namespace: "namespace-c"},
 	}
-	job := schedule.Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", Enabled: true, Daily: "09:00",
+	job := schedule.Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", Enabled: true, Schedule: "every day 09:00",
 		To: "local-codex", Profile: "cluster-read", CheckResult: true,
 		CheckScopes: []string{targets[0].Scope, targets[1].Scope, targets[2].Scope}}
 	config := clusterCheckConfig{Routine: job.ID, Targets: targets}

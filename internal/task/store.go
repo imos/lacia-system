@@ -81,7 +81,7 @@ type Config struct {
 	Timezone string   `json:"timezone,omitempty"`
 	Areas    []string `json:"areas"`
 	IDPrefix string   `json:"id_prefix"`
-	// AreaLabels says how the pages and TODO.md call an area, such as
+	// AreaLabels says how the pages call an area, such as
 	// {"work": "仕事"}. An area without one is shown by its name.
 	AreaLabels map[string]string `json:"area_labels,omitempty"`
 	// HandoffArea is the area where a task handed over by the peer profile
@@ -102,7 +102,10 @@ type Config struct {
 	// CalendarHidden lists titles of events the owner does not want shown,
 	// as regular expressions: Always on every page, Week in the seven-day
 	// list only. See calendar.SetHidden.
-	CalendarHidden struct {
+	// BusinessDaysOff are the days, as YYYY-MM-DD, that schedules do not
+	// count as business days besides holidays and December 29 to January 3.
+	BusinessDaysOff []string `json:"business_days_off,omitempty"`
+	CalendarHidden  struct {
 		Always []string `json:"always,omitempty"`
 		Week   []string `json:"week,omitempty"`
 	} `json:"calendar_hidden,omitempty"`
@@ -119,7 +122,7 @@ func (cfg Config) KeepsTasks() bool {
 var ErrNoTasks = errors.New("この記録は、タスクを持たない使い方です（.lacia/config.jsonのtasksがfalse）。タスクは作れず、状態も変えられません。続きがあることの残し方は、lacia rulesの「タスクを作らない記録の扱い」にあります")
 
 // DefaultOwner is what Lacia calls the person she works for when nobody
-// has told her a name: `lacia init` asks for the real one.
+// has told her a name: `lacia setup --name` sets the real one.
 const DefaultOwner = "オーナーさん"
 
 // OwnerName resolves the name for a conversation, including the override
@@ -379,6 +382,13 @@ func (s *Store) Resolve(ref string) (string, bool) {
 			return candidate, true
 		}
 	}
+	// A routine without a task.md of its own stands for its own task, so
+	// that what was written to the routine's ID reaches the open one.
+	if routine := strings.ToUpper(ref); ValidRoutineID(routine) {
+		if t, ok := s.openRoutineTask(routine, ""); ok {
+			return t.ID, true
+		}
+	}
 	return "", false
 }
 
@@ -461,6 +471,9 @@ type NewTask struct {
 	Slug   string // optional ASCII suffix for the directory name
 	Body   string // optional; a skeleton is written when empty
 	Actor  string // who asked, for the log
+	// Routine makes the task the own task of that routine. Such a task may
+	// start waiting: the next run of the routine is what brings it back.
+	Routine string
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -484,7 +497,9 @@ func (s *Store) Create(n NewTask) (Task, error) {
 		return Task{}, errors.New("題名を1行で指定してください")
 	case !n.Status.Valid():
 		return Task{}, fmt.Errorf("%qという状態はありません", n.Status)
-	case n.Status == Waiting:
+	case n.Routine != "" && !ValidRoutineID(n.Routine):
+		return Task{}, fmt.Errorf("%qは定期タスクのIDではありません", n.Routine)
+	case n.Status == Waiting && n.Routine == "":
 		return Task{}, fmt.Errorf("%w。タスクは外部待ち（waiting）の状態では作れません。作ったあとで、いつ、何がそろえば戻るのかを登録してから、lacia task set <ID> waitingを実行してください", ErrWaitingNeedsCondition)
 	case n.Slug != "" && !slugPattern.MatchString(n.Slug):
 		return Task{}, fmt.Errorf("slug %qには英小文字、数字、ハイフンだけを使えます", n.Slug)
@@ -496,6 +511,11 @@ func (s *Store) Create(n NewTask) (Task, error) {
 	}
 	if n.Parent != "" && s.tasks[n.Parent].Routine {
 		return Task{}, fmt.Errorf("%sは定期タスクです。親には通常のタスクを指定してください", n.Parent)
+	}
+	if n.Routine != "" && !n.Status.Closed() {
+		if open, ok := s.openRoutineTask(n.Routine, ""); ok {
+			return Task{}, routineTaskOpen(n.Routine, open.ID)
+		}
 	}
 	next := FirstNumber
 	for id := range s.tasks {
@@ -519,6 +539,7 @@ func (s *Store) Create(n NewTask) (Task, error) {
 	doc.Set("status", string(n.Status))
 	doc.Set("created", now.Format(time.DateOnly))
 	doc.Set("parent", n.Parent)
+	doc.Set("routine", n.Routine)
 	if n.Status.Closed() {
 		doc.Set("done", now.Format(time.DateOnly))
 	}
@@ -555,6 +576,11 @@ func (s *Store) setStatus(ref string, status Status, actor, note string, form *s
 	if err == nil && current.Routine && !status.RoutineStatus() {
 		return Task{}, false, ErrRoutineStatus
 	}
+	if err == nil && current.RoutineOf != "" && current.Status.Closed() && !status.Closed() {
+		if open, ok := s.OpenRoutineTask(current.RoutineOf); ok && open.ID != current.ID {
+			return Task{}, false, routineTaskOpen(current.RoutineOf, open.ID)
+		}
+	}
 	// Asked before the lock is taken: the answer comes from the server.
 	live := status == Waiting && s.hasLiveCondition(ref)
 	return s.update(ref, func(doc *Doc, now time.Time) (Event, error) {
@@ -565,7 +591,7 @@ func (s *Store) setStatus(ref string, status Status, actor, note string, form *s
 				return Event{}, err
 			}
 		}
-		if current.Routine && (doc.Get(routineActionsField) != "" || status == Review && old != status) {
+		if (current.Routine || current.RoutineOf != "") && (doc.Get(routineActionsField) != "" || status == Review && old != status) {
 			state, err := readRoutineActions(*doc)
 			if err != nil {
 				return Event{}, err
@@ -588,8 +614,13 @@ func (s *Store) setStatus(ref string, status Status, actor, note string, form *s
 			return Event{}, nil
 		}
 		// The task of a routine waits for the next run of its routine.
-		if status == Waiting && !current.Routine && !docHasReadyConditions(doc) && !live {
+		if status == Waiting && !current.Routine && doc.Get("routine") == "" && !docHasReadyConditions(doc) && !live {
 			return Event{}, WaitingNeedsCondition(doc.Get("id"))
+		}
+		if status.AwaitsUser() && !current.Routine {
+			if key, value := pendingDate(doc, s.Location(), now); key != "" {
+				return Event{}, awaitsUserWithDate(doc.Get("id"), status, key, value, true)
+			}
 		}
 		entry := changeStatus(doc, now, old, status, actor, note)
 		if form != nil {
@@ -675,15 +706,6 @@ func (s *Store) HandoverCheckpoint(ref, sender string) (int, error) {
 // the claim. The task keeps the handover ID alongside its owner so the same
 // conversation can repair a receipt after an interruption between writes.
 func (s *Store) ClaimHandover(ref string, owner Owner, from, actor, id string, checkpoint *int) (Task, bool, error) {
-	return s.claimHandover(ref, owner, from, actor, id, checkpoint, "")
-}
-
-// ResumeHandover replaces only the owner assigned by the ended delivery.
-func (s *Store) ResumeHandover(ref string, owner Owner, from, actor, id, previous string) (Task, bool, error) {
-	return s.claimHandover(ref, owner, from, actor, id, nil, previous)
-}
-
-func (s *Store) claimHandover(ref string, owner Owner, from, actor, id string, checkpoint *int, previous string) (Task, bool, error) {
 	if owner.Label == "" || owner.Session == "" {
 		return Task{}, false, errors.New("受け取る会話が分かりません")
 	}
@@ -719,11 +741,7 @@ func (s *Store) claimHandover(ref string, owner Owner, from, actor, id string, c
 		if keeper := doc.Get("keeper_session"); keeper != "" && keeper != owner.Session && keeper != from {
 			return Event{}, ErrTaken
 		}
-		if previous != "" {
-			if status != Doing || doc.Get("owner_session") != from || doc.Get(ownerHandoverField) != previous || owner.Session == from {
-				return Event{}, ErrHandoverChanged
-			}
-		} else if status == Doing && doc.Get("owner_session") != "" {
+		if status == Doing && doc.Get("owner_session") != "" {
 			return Event{}, ErrHandoverBusy
 		}
 		event := claim(doc, owner, actor, "申し送り "+id+" を受け取りました。")
@@ -731,6 +749,20 @@ func (s *Store) claimHandover(ref string, owner Owner, from, actor, id string, c
 		event.Handover = id
 		return event, nil
 	})
+}
+
+// LastOwner is the conversation that last began work on the task or took
+// it over, from its history. It stays known after the task leaves Doing.
+func (s *Store) LastOwner(ref string) (Owner, error) {
+	t, err := s.Get(ref)
+	if err != nil {
+		return Owner{}, err
+	}
+	if t.Status == Doing && t.OwnerSession != "" {
+		return Owner{Label: t.Owner, Session: t.OwnerSession}, nil
+	}
+	_, last, err := s.handoverHistory(t.Dir)
+	return Owner{Label: last.Owner, Session: last.Session}, err
 }
 
 func (s *Store) handoverHistory(dir string) (int, Event, error) {
@@ -799,6 +831,15 @@ func (s *Store) SetField(ref, key, value, actor string) (Task, bool, error) {
 			}
 		}
 	case "due", "priority", "project":
+	case "routine":
+		if value != "" && !ValidRoutineID(value) {
+			return Task{}, false, fmt.Errorf("%qは定期タスクのIDではありません。S1001のような定期タスクのIDを指定してください", value)
+		}
+		if t, err := s.Get(ref); err == nil && value != "" && !t.Status.Closed() {
+			if open, ok := s.OpenRoutineTask(value); ok && open.ID != t.ID {
+				return Task{}, false, routineTaskOpen(value, open.ID)
+			}
+		}
 	case "after":
 		ids := ParseIDs(value)
 		for _, id := range ids {
@@ -831,7 +872,7 @@ func (s *Store) SetField(ref, key, value, actor string) (Task, bool, error) {
 			return Task{}, false, err
 		}
 	default:
-		return Task{}, false, fmt.Errorf("項目%qはここでは変えられません。title, due, parent, priority, project, after, after_run, resume_on, review_at, on_readyのどれかを指定してください", key)
+		return Task{}, false, fmt.Errorf("項目%qはここでは変えられません。title, due, parent, priority, project, routine, after, after_run, resume_on, review_at, on_readyのどれかを指定してください", key)
 	}
 	live := value == "" && contains(conditionKeys, key) && s.hasLiveCondition(ref)
 	return s.update(ref, func(doc *Doc, at time.Time) (Event, error) {
@@ -859,8 +900,13 @@ func (s *Store) SetField(ref, key, value, actor string) (Task, bool, error) {
 				return Event{}, recheckConflict(id, key)
 			}
 		}
+		if status := Status(doc.Get("status")); value != "" && (key == "resume_on" || key == "review_at") && status.AwaitsUser() {
+			if when, err := parseWhenIn(value, s.Location()); err == nil && when.After(at) {
+				return Event{}, awaitsUserWithDate(doc.Get("id"), status, key, value, false)
+			}
+		}
 		doc.Set(key, value)
-		if value == "" && contains(conditionKeys, key) && Status(doc.Get("status")) == Waiting && !docHasReadyConditions(doc) && !live {
+		if value == "" && (contains(conditionKeys, key) || key == "routine") && Status(doc.Get("status")) == Waiting && !docHasReadyConditions(doc) && doc.Get("routine") == "" && !live {
 			return Event{}, lastConditionError(doc.Get("id"), key)
 		}
 		switch key {
@@ -943,7 +989,7 @@ func (s *Store) WakeWithRuns(now time.Time, find func(name string, since time.Ti
 		snapshot := t
 		start := snapshot.StartsWhenReady() && !run.Failed
 		var wake ReadyWake
-		updated, changed, err := s.updateThen(t.ID, func(doc *Doc, at time.Time) (Event, error) {
+		updated, changed, err := s.update(t.ID, func(doc *Doc, at time.Time) (Event, error) {
 			old := Status(doc.Get("status"))
 			if old.Closed() || doc.Get("after") != strings.Join(snapshot.After, ", ") ||
 				doc.Get("after_run") != snapshot.AfterRun || doc.Get("after_run_since") != snapshot.AfterRunSince ||
@@ -999,10 +1045,6 @@ func (s *Store) WakeWithRuns(now time.Time, find func(name string, since time.Ti
 			}
 			wake = ReadyWake{Text: e.Text}
 			return e, nil
-		}, func(doc *Doc) {
-			if !start && (len(snapshot.After) != 0 || run.ID != "") {
-				wake.Version, wake.Err = s.readyReviewVersion(snapshot.Dir, doc)
-			}
 		})
 		if err == nil && changed {
 			updated.ReadyWake = &wake
@@ -1031,13 +1073,6 @@ func statusChangeText(from, to Status, reason string) string {
 // and nobody took is something the user has to see.
 func (s *Store) Ready(ref, why string, evenIfDoing bool) (Task, bool, error) {
 	return s.ready(ref, Event{Type: EventWoke, Text: strings.TrimSpace(why)}, evenIfDoing)
-}
-
-// ReadyForHandover makes an explicit action visible without interrupting
-// a conversation that is already working on the task.
-func (s *Store) ReadyForHandover(ref string, e Event) (Task, bool, error) {
-	e.Type = EventWoke
-	return s.ready(ref, e, false)
 }
 
 func (s *Store) ready(ref string, e Event, evenIfDoing bool) (Task, bool, error) {
@@ -1146,12 +1181,6 @@ func (s *Store) Refresh(ref string) error {
 }
 
 func (s *Store) update(ref string, change func(*Doc, time.Time) (Event, error)) (Task, bool, error) {
-	return s.updateThen(ref, change, nil)
-}
-
-// updateThen runs afterWrite after recording all changes, with the store
-// still locked. The callback must not call methods that take the lock.
-func (s *Store) updateThen(ref string, change func(*Doc, time.Time) (Event, error), afterWrite func(*Doc)) (Task, bool, error) {
 	id, ok := s.Resolve(ref)
 	if !ok {
 		return Task{}, false, fmt.Errorf("%w: %s", ErrNotFound, ref)
@@ -1218,9 +1247,6 @@ func (s *Store) updateThen(ref string, change func(*Doc, time.Time) (Event, erro
 		return Task{}, false, err
 	}
 	s.tasks[id] = t
-	if changed && afterWrite != nil {
-		afterWrite(&doc)
-	}
 	return s.annotated(t), changed, nil
 }
 

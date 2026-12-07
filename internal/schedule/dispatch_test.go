@@ -35,7 +35,7 @@ func setupDispatch(t *testing.T) (*Dispatch, string, Routing) {
 	return d, secret, cfg
 }
 func testRemoteJob() Job {
-	return Job{Name: "daily", To: "local-codex", Daily: "06:00", Slot: time.Date(2026, 11, 24, 6, 0, 0, 0, time.FixedZone("JST", 9*3600))}
+	return Job{Name: "daily", To: "local-codex", Schedule: "every day 06:00", Slot: time.Date(2026, 11, 24, 6, 0, 0, 0, time.FixedZone("JST", 9*3600))}
 }
 func TestRoutingDeviceAuthentication(t *testing.T) {
 	_, secret, cfg := setupDispatch(t)
@@ -297,19 +297,13 @@ func TestRoutingNullPlacesKeepsServerDefault(t *testing.T) {
 }
 
 func TestUnknownScheduleDestinationDoesNotRunAndNeedsAttention(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "schedules")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string]string{
-		"unknown":     "to: elsewhere-claude",
-		"unavailable": "to: work-claude",
-		"old":         "target: mac",
+	root := newRecords(t)
+	for id, content := range map[string]string{
+		"S1001": "to: elsewhere-claude",
+		"S1002": "to: work-claude",
+		"S1003": "target: mac",
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name+".md"), []byte("---\ndaily: 06:00\n"+content+"\n---\nCheck.\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		putDefinition(t, root, "areas/work/routines/"+id+"/routine.md", "---\nid: "+id+"\nschedule: every day 06:00\n"+content+"\n---\nCheck.\n")
 	}
 	routing, err := LoadRouting("", "", "work", "", "codex")
 	if err != nil {

@@ -294,53 +294,65 @@ func TestWindowInstructionsWithoutTasks(t *testing.T) {
 	}
 }
 
-func TestInit(t *testing.T) {
+// lacia setup on records that were there writes the name and the calendar
+// it is given, and nothing else.
+func TestSetOwner(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, ".lacia"), 0o755)
 	os.MkdirAll(filepath.Join(root, "memory"), 0o755)
 	os.WriteFile(filepath.Join(root, ".lacia", "config.json"), []byte(`{"format": 2, "areas": ["work", "personal"], "user": "オーナーさん"}`), 0o644)
 	os.WriteFile(filepath.Join(root, "memory", "profile.md"), []byte("# 基本の情報\n\n- 呼び名：\n- 仕事：\n"), 0o644)
-	if err := runInit([]string{"--root", root, "--user", "田中さん"}); err != nil {
+	set := func(name, account string, fresh bool) error {
+		return setOwner(root, &setupOptions{name: name, calendar: account}, fresh)
+	}
+	if err := set("たなか", "", false); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := task.LoadConfig(root)
-	if err != nil || cfg.User != "田中さん" || len(cfg.Areas) != 2 {
+	if err != nil || cfg.User != "たなかさん" || len(cfg.Areas) != 2 {
 		t.Errorf("config = %+v, %v", cfg, err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(root, "memory", "profile.md")); !strings.Contains(string(data), "- 呼び名：田中さん\n- 仕事：\n") {
+	if data, _ := os.ReadFile(filepath.Join(root, "memory", "profile.md")); !strings.Contains(string(data), "- 呼び名：たなかさん\n- 仕事：\n") {
 		t.Errorf("profile = %q", data)
 	}
-	// A second run changes the settings, and leaves the profile alone.
-	if err := runInit([]string{"--root", root, "--user", "佐藤さん"}); err != nil {
+	// A second name changes the settings, and leaves the profile alone.
+	if err := set("佐藤さん", "", false); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(root, "memory", "profile.md")); !strings.Contains(string(data), "田中さん") {
+	if data, _ := os.ReadFile(filepath.Join(root, "memory", "profile.md")); !strings.Contains(string(data), "たなかさん") {
 		t.Errorf("profile was rewritten: %q", data)
 	}
-	if err := runInit([]string{"--root", root, "--user", "a{b}"}); err == nil {
+	if err := set("a{b}", "", false); err == nil {
 		t.Error("a name with braces was accepted")
+	}
+	// New records got their name when they were made.
+	if err := set("すずき", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := task.LoadConfig(root); cfg.User != "佐藤さん" {
+		t.Errorf("new records were renamed: %q", cfg.User)
 	}
 	// The calendar is written once, and a list that is there is kept.
 	list := filepath.Join(root, ".lacia", "calendars.json")
 	if _, err := os.Stat(list); err == nil {
 		t.Error("a list of calendars was written without an account")
 	}
-	if err := runInit([]string{"--root", root, "--user", "田中さん", "--calendar", "not an address"}); err == nil {
+	if err := checkCalendarAccount("not an address"); err == nil {
 		t.Error("a calendar account that is no address was accepted")
 	}
-	if err := runInit([]string{"--root", root, "--user", "田中さん", "--calendar", "tanaka@example.com"}); err != nil {
+	if err := set("", "tanaka@example.com", true); err != nil {
 		t.Fatal(err)
 	}
 	if scope, err := calendar.LoadScope(list); err != nil || len(scope) != 1 || scope[0].Account != "tanaka@example.com" || scope[0].CalendarID != "primary" {
 		t.Errorf("calendars = %+v, %v", scope, err)
 	}
-	if err := runInit([]string{"--root", root, "--user", "田中さん", "--calendar", "sato@example.com"}); err == nil {
+	if err := set("", "sato@example.com", false); err == nil {
 		t.Error("the list of calendars was replaced")
 	}
 	// A copy only the server may change is refused.
 	os.MkdirAll(filepath.Join(root, ".git"), 0o755)
 	os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\n\tpushurl = disabled://\n"), 0o644)
-	if err := runInit([]string{"--root", root, "--user", "田中さん"}); err == nil {
+	if err := set("たなか", "", false); err == nil {
 		t.Error("a read-only copy was written")
 	}
 }
@@ -434,7 +446,7 @@ func TestChooseLogin(t *testing.T) {
 		}
 	}
 	env := map[string]string{"HOME": "/home/u"}
-	if got := login.ListPath(func(k string) string { return env[k] }); got != filepath.Join("/home/u", ".lacia", "config", "logins.json") {
+	if got := login.ListPath(func(k string) string { return env[k] }); got != filepath.Join("/home/u", ".config", "lacia", "logins.json") {
 		t.Errorf("path = %q", got)
 	}
 	env["LACIA_CONFIG_DIR"] = "/etc/lacia"

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,49 @@ func (a routineActionRuntime) mode() string {
 	return strings.TrimSpace(string(raw))
 }
 
-func (a routineActionRuntime) enabled() bool { return a.mode() == "tasks" }
+func (a routineActionRuntime) enabled() bool { return a.mode() == "tasks" || a.split() }
+
+// split is the mode in which a routine follows what its runs find in an
+// ordinary task of its own (front matter "routine") instead of the task.md
+// in its directory.
+func (a routineActionRuntime) split() bool { return a.mode() == "split" }
+
+// followed names the task that follows what routine id finds. In split mode
+// it is the routine's open own task, which is opened when create is set and
+// none is open; "" means there is none. Otherwise it is the routine's
+// task.md, under the routine's ID.
+func (a routineActionRuntime) followed(id string, at time.Time, create bool) (string, error) {
+	if !a.split() {
+		return id, nil
+	}
+	if t, ok := a.tasks.OpenRoutineTask(id); ok {
+		return t.ID, nil
+	}
+	if !create {
+		return "", nil
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	title, area := id, a.tasks.HandoffArea()
+	for _, job := range schedule.LoadIn(a.tasks.Root(), a.tasks.Location()) {
+		if job.ID == id {
+			title = job.Title
+			if slices.Contains(a.tasks.Areas(), job.Area) {
+				area = job.Area
+			}
+		}
+	}
+	day := at.In(a.tasks.Location())
+	why := fmt.Sprintf("定期タスク%s（%s）の%sの回で見つかったことを追うために、サーバーが作りました。", id, title, day.Format("1月2日15:04"))
+	t, err := a.tasks.StartRoutineTask(task.NewRoutineTask{
+		Routine: id, Area: area, Title: task.RoutineTaskTitle(title, day), Why: why,
+		Status: task.Waiting, Actor: routineActionActor, Carry: a.tasks.LastRoutineCarry(id),
+	})
+	return t.ID, err
+}
+
+const routineActionActor = "定期タスクの実行結果"
 
 // collects reports whether the server gathers this routine's matters into a
 // routine's task, which is then where a run's findings belong by default.
@@ -51,6 +94,17 @@ func (a routineActionRuntime) instruction(job schedule.Job) string {
 	}
 	const receipt = "\n\nサーバーが実行結果とその根拠を受付に保存します。受付に確認済みの印を付ける必要はありません。"
 	const resolved = "以前の用件が解決したら、結果のJSONのresolvedに、その用件をmattersに書いたときのkeyを指定できます。"
+	if a.split() {
+		if !a.collects(job) {
+			return receipt + resolved
+		}
+		where := "まだこの定期タスクのタスクがなければ、用件が出た回にサーバーが作ります。"
+		if t, ok := a.tasks.OpenRoutineTask(job.ID); ok {
+			where = fmt.Sprintf("この定期タスクのタスクはいま%sです。", t.ID)
+		}
+		return receipt + "\n実行のあとも対応が必要な用件は、結果のJSONのmattersに書いてください。サーバーが、この定期タスクのタスクの「実行から分かった対応」にまとめます。" + where +
+			"\n通常のタスクは新しく作りません。同じ用件をすでに追っている通常のタスクがあれば、そのタスクへの記録を読み直して確かめてから、結果のJSONのhandoffsに書いてください。" + resolved
+	}
 	if !a.collects(job) {
 		return receipt + "対応が続く用件は、この定期タスクのtask.mdで追ってください。同じ用件をすでに追っているタスクがあれば、そちらへ引き継いでください。" + resolved
 	}
@@ -63,6 +117,24 @@ func (a routineActionRuntime) instruction(job schedule.Job) string {
 	}
 	return receipt + "\n実行のあとも対応が必要な用件は、結果のJSONのmattersに書いてください。" + where +
 		"\n通常のタスクを新しく作るのは、この定期タスクの「すること」で、どのタスクを作るか指定されているときだけです。そのタスクへ引き継ぐときや、同じ用件をすでに追っている通常のタスクへ引き継ぐときは、引き継ぎ先を結果のJSONのhandoffsに書いてください。" + resolved
+}
+
+// taskInstruction tells the conversation of a run about the task that
+// follows the routine. In split mode a routine that works in a task
+// (output: task) gets its own task before the run, so that every run of it
+// continues the same one while it is open.
+func (a routineActionRuntime) taskInstruction(job schedule.Job, root string, collected bool, at time.Time) string {
+	if !a.split() || !a.tasks.KeepsTasks() || !task.ValidRoutineID(job.ID) {
+		return job.TaskInstruction(root, collected)
+	}
+	target, err := a.followed(job.ID, at, job.Output == "task")
+	if err != nil || target == "" {
+		return ""
+	}
+	if job.Output == "task" {
+		return fmt.Sprintf("\n\nこの定期タスクの作業は、この定期タスクのタスク%[1]sで進めてください。新しいタスクは作りません。始める前に`lacia task show %[1]s`で本文と「残っていること」を読み、前の回から残っていることも確かめます。作業を始めるときは`lacia task set %[1]s doing`にし、終えたら`lacia rules tasks`に従って本文と状態を書きます。%[2]sへの知らせ方は、この定期タスクの「伝え方」に従います。\n", target, task.OwnerName)
+	}
+	return fmt.Sprintf("\n\nこの定期タスクには、実行で見つかったことを追うタスク%[1]sがあります。始める前に`lacia task show %[1]s`で本文を読み、書かれていることを踏まえて進めてください。この回の分析結果は受付に保存します。実行結果のmattersに書いた用件は、サーバーがそのタスクの「実行から分かった対応」へ集めます。それ以外に、次にすることが変わったときだけ、`lacia task write %[1]s task.md <ファイル>`で本文を書き直し、どの回の結果をもとに直したかを`lacia task note %[1]s`で履歴に残します。タスクの状態は、実行の会話が変える必要はありません。%[2]sへの知らせ方は、この定期タスクの「伝え方」に従います。\n", target, task.OwnerName)
 }
 
 // mattersTask names the routine whose task collects the matters of id, when
@@ -225,11 +297,11 @@ func runActions(run schedule.Run, ref string) task.RoutineObservation {
 
 func (a routineActionRuntime) observe(id string, run schedule.Run) error {
 	mode := a.mode()
-	if mode != "prepare" && mode != "tasks" {
+	if mode != "prepare" && !a.enabled() {
 		return nil
 	}
 	ref := runReference(id, run, a.tasks.Location())
-	if mode == "tasks" {
+	if a.enabled() {
 		result := routine.Result{RunID: run.OccurrenceID(), Summary: run.Summary, Reference: run.Reference, Matters: run.Matters}
 		if run.HasProblem() {
 			problem := run.ProblemReport(time.Time{})
@@ -253,6 +325,27 @@ func (a routineActionRuntime) observe(id string, run schedule.Run) error {
 		for i := range observation.Actions {
 			observation.Actions[i].Owner = true
 		}
+	}
+	if a.split() {
+		target, err := a.followed(id, run.At, len(observation.Actions) > 0)
+		if err != nil || target == "" {
+			return err
+		}
+		// A run that reports its own task as a handoff only says it worked
+		// there.
+		actions := observation.Actions[:0]
+		for _, item := range observation.Actions {
+			if item.LinkedTask != target {
+				actions = append(actions, item)
+			}
+		}
+		observation.Actions = actions
+		a.keepHandoffs(target, &observation)
+		current, err := a.tasks.MergeRoutineActions(target, observation)
+		if err != nil {
+			return err
+		}
+		return a.escalate(current)
 	}
 	if target := a.mattersTask(id); target != "" {
 		shared := splitShared(&observation)
@@ -317,6 +410,9 @@ func (a routineActionRuntime) escalate(t task.Task) error {
 			continue
 		}
 		text := fmt.Sprintf("定期タスク「%s」（%s）で、同じ問題が続いています。\n\n%s\n\nこの定期タスクのtask.mdと実行の記録を読んで、原因を調べてください。本文には、だれが何をするのかと、どんな条件で次に確かめるのかを書いてください。%sの操作が必要だと分かったら、その操作を書き、この定期タスクを「確認待ち」にしてください。", t.Title, t.ID, item.Text, task.OwnerName)
+		if t.RoutineOf != "" {
+			text = fmt.Sprintf("定期タスク%sで、同じ問題が続いています。\n\n%s\n\nこの定期タスクのタスク（%s）と実行の記録を読んで、原因を調べてください。本文には、だれが何をするのかと、どんな条件で次に確かめるのかを書いてください。%sの操作が必要だと分かったら、その操作を書き、タスク%sを「確認待ち」にしてください。", t.RoutineOf, item.Text, t.ID, task.OwnerName, t.ID)
+		}
 		if _, _, err := a.queue.Add(request.Request{ID: routineEscalationID(t.ID, item), Kind: request.System, Source: "定期タスクの対応", Text: text}); err != nil {
 			return err
 		}
@@ -326,7 +422,7 @@ func (a routineActionRuntime) escalate(t task.Task) error {
 
 func (a routineActionRuntime) syncTroubles(jobs []schedule.Job, devices map[string]schedule.DeviceStatus, now time.Time) error {
 	mode := a.mode()
-	if !a.tasks.KeepsTasks() || mode != "prepare" && mode != "tasks" {
+	if !a.tasks.KeepsTasks() || mode != "prepare" && mode != "tasks" && mode != "split" {
 		return nil
 	}
 	var result error
@@ -340,7 +436,12 @@ func (a routineActionRuntime) syncTroubles(jobs []schedule.Job, devices map[stri
 			}
 			key := "health:" + trouble.Key
 			active[id][key] = true
-			t, err := a.tasks.MergeRoutineActions(id, task.RoutineObservation{At: now, Check: true, Actions: []task.RoutineAction{{
+			target, err := a.followed(id, now, true)
+			if err != nil {
+				result = errors.Join(result, err)
+				continue
+			}
+			t, err := a.tasks.MergeRoutineActions(target, task.RoutineObservation{At: now, Check: true, Actions: []task.RoutineAction{{
 				Key: key, Revision: trouble.Text, Text: "設定や実行環境を確かめます。" + shortAction(trouble.Text),
 				Reference: schedule.RoutineURL(id), Technical: true,
 			}}})
@@ -374,7 +475,11 @@ func (a routineActionRuntime) syncTroubles(jobs []schedule.Job, devices map[stri
 		if !task.ValidRoutineID(job.ID) || !job.Enabled && job.Err == "" {
 			continue
 		}
-		t, err := a.tasks.Get(job.ID)
+		target, err := a.followed(job.ID, now, false)
+		if err != nil || target == "" {
+			continue
+		}
+		t, err := a.tasks.Get(target)
 		if err != nil {
 			continue
 		}
@@ -385,7 +490,7 @@ func (a routineActionRuntime) syncTroubles(jobs []schedule.Job, devices map[stri
 			}
 		}
 		if len(resolved) > 0 {
-			_, err = a.tasks.MergeRoutineActions(job.ID, task.RoutineObservation{At: now, Check: true, Resolved: resolved})
+			_, err = a.tasks.MergeRoutineActions(target, task.RoutineObservation{At: now, Check: true, Resolved: resolved})
 			result = errors.Join(result, err)
 		}
 	}

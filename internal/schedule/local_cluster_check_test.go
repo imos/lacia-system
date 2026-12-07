@@ -14,7 +14,7 @@ func TestOfflineClusterReportIsAcceptedWithActualTimeOnce(t *testing.T) {
 	d, _, _ := setupDispatch(t)
 	now := time.Date(2026, 12, 1, 14, 0, 0, 0, clusterCheckLocation)
 	at := LocalClusterCheckAt(now)
-	job := Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", To: "local-codex", Enabled: true, Daily: "09:00", Profile: "cluster-read", CheckResult: true,
+	job := Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", To: "local-codex", Enabled: true, Schedule: "every day 09:00", Profile: "cluster-read", CheckResult: true,
 		CheckScopes: []string{"cluster:site-a/auth", "cluster:site-b/auth", "cluster:site-c/auth"}, Slot: at}
 	id, claim := LocalClusterCheckID(job, at), strings.Repeat("a", 32)
 	if id != requestID(job.OccurrenceName(), at.Format(slotLayout)) {
@@ -62,7 +62,7 @@ func TestWorkerPreparesBeforeAvailabilityAndReplaysPreparedReport(t *testing.T) 
 		actual = at.Add(time.Minute)
 	}
 	scopes := []string{"cluster:site-a/auth", "cluster:site-b/auth", "cluster:site-c/auth"}
-	job := Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", To: "local-codex", Enabled: true, Daily: "09:00", Profile: "cluster-read", CheckResult: true, CheckScopes: scopes, Slot: at}
+	job := Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", To: "local-codex", Enabled: true, Schedule: "every day 09:00", Profile: "cluster-read", CheckResult: true, CheckScopes: scopes, Slot: at}
 	id := LocalClusterCheckID(job, at)
 	if err := d.Enqueue(id, job, "probe", at); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestRejectedOfflineReportDoesNotBlockOtherRuns(t *testing.T) {
 	now := time.Now()
 	at := LocalClusterCheckAt(now.Add(-24 * time.Hour))
 	scopes := []string{"cluster:site-a/auth", "cluster:site-b/auth", "cluster:site-c/auth"}
-	job := Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", To: "local-codex", Enabled: true, Daily: "09:00", Profile: "cluster-read", CheckResult: true, CheckScopes: scopes, Slot: at}
+	job := Job{ID: "S1020", Name: "S1020", LegacyName: "custom-probe", To: "local-codex", Enabled: true, Schedule: "every day 09:00", Profile: "cluster-read", CheckResult: true, CheckScopes: scopes, Slot: at}
 	id := LocalClusterCheckID(job, at)
 	if err := d.Enqueue(id, job, "probe", at); err != nil {
 		t.Fatal(err)

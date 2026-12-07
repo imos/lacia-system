@@ -25,7 +25,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		s.Now = time.Now
 	}
 	s.loopbackOwner = loopbackOwnerSite(s.ListenAddr, s.Site)
-	if (s.WebOwnerAuth || s.WebOwnerALB != "") && !s.loopbackOwner {
+	if s.WebOwnerALB != "" && !s.loopbackOwner {
 		gate, err := newOwnerWebGate(s.Site, s.WebOwnerALB)
 		if err != nil {
 			return nil, err
@@ -81,12 +81,16 @@ func (s *Server) templateFuncs() (template.FuncMap, error) {
 	cssHash := sha256.Sum256(css)
 	cssURL := "/static/app.css?v=" + hex.EncodeToString(cssHash[:8])
 	return template.FuncMap{
-		"appCSS":        func() string { return cssURL },
-		"areaLabel":     s.Store.AreaLabel,
-		"label":         s.label,
-		"peerLabel":     s.peerLabel,
-		"people":        s.people,
+		"appCSS":    func() string { return cssURL },
+		"areaLabel": s.Store.AreaLabel,
+		"label":     s.label,
+		"peerLabel": s.peerLabel,
+		"people":    s.people,
+		// markdown is for text that is not a file, such as the chat, whose
+		// links count from the top of the records. markdownIn counts from
+		// the directory of the task or routine the text belongs to.
 		"markdown":      func(text string) template.HTML { return renderMarkdown(text, "") },
+		"markdownIn":    func(dir, text string) template.HTML { return renderMarkdown(text, dir) },
 		"selfMarkdown":  selfMarkdown,
 		"brief":         func(text string) string { return summary(text, 90) },
 		"clock":         func(t time.Time) string { return t.In(s.Store.Location()).Format("1月2日15:04") },
@@ -108,7 +112,7 @@ func (s *Server) templateFuncs() (template.FuncMap, error) {
 
 func (s *Server) parsePages(funcs template.FuncMap) error {
 	s.pages = map[string]*template.Template{}
-	for _, name := range []string{"home", "chat", "tasks", "task", "file", "error", "schedule", "routines", "routine", "routine-receipt", "settings", "projects", "project", "self", "who", "browser", "logins"} {
+	for _, name := range []string{"home", "chat", "tasks", "task", "file", "error", "schedule", "routines", "routine", "routine-receipt", "settings", "projects", "project", "self", "self-memory", "who", "browser", "logins"} {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFiles, "templates/layout.html", "templates/task-conditions.html", "templates/task-parts.html", "templates/chat-parts.html", "templates/routine-overview.html", "templates/"+name+".html")
 		if err != nil {
 			return err
@@ -150,12 +154,14 @@ func (s *Server) routeTaskPages(mux *http.ServeMux) {
 	mux.HandleFunc("GET /projects/{area}/{slug}", s.project)
 	mux.HandleFunc("POST /projects/{area}/{slug}/move", s.moveInProject)
 	mux.HandleFunc("GET /tasks/{id}/files/{path...}", s.taskFile)
+	mux.HandleFunc("GET /tasks/{id}/artifacts/{path...}", s.taskArtifact)
 	mux.HandleFunc("GET /tasks/{id}/log", s.taskLog)
 	mux.HandleFunc("GET /projects/{area}/{slug}/log", s.projectLog)
 	mux.HandleFunc("GET /files/{path...}", s.repoFile)
 	mux.HandleFunc("GET /design/{$}", s.designDocument)
 	mux.HandleFunc("GET /design/{name}", s.designDocument)
 	mux.HandleFunc("POST /requests", s.ask)
+	mux.HandleFunc("GET /requests/{id}", s.oldRequestPage)
 }
 
 // routeTaskAPI serves the commands. The waits and the handovers are routed
@@ -187,6 +193,10 @@ func (s *Server) routeTaskAPI(mux *http.ServeMux) {
 		mux.HandleFunc("POST /api/handovers/{id}", s.apiUpdateHandover)
 		mux.HandleFunc("PATCH /api/handovers/{id}", s.apiUpdateHandover)
 	}
+	// The handlers answer when the marks are off, as the server may be
+	// one that does not keep them.
+	mux.HandleFunc("GET /api/deploying", s.apiDeploying)
+	mux.HandleFunc("POST /api/deploying", s.apiMarkDeploying)
 }
 
 func (s *Server) routeRoutines(mux *http.ServeMux) {
@@ -254,7 +264,6 @@ func (s *Server) routeConversations(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+ChatFeedPath, s.withChat(s.chatFeed))
 	mux.HandleFunc("GET /api/chat", s.apiChat)
 	mux.HandleFunc("POST /api/chat/tells", s.apiTellDevice)
-	mux.HandleFunc("POST /api/chat/tells/{action}", s.apiReservedTell)
 	mux.HandleFunc("GET /who", s.who)
 	mux.HandleFunc("GET /api/sessions", s.apiSessions)
 	mux.HandleFunc("POST /api/sessions/moved", s.apiSessionMoved)
@@ -277,13 +286,12 @@ func (s *Server) routeConversations(mux *http.ServeMux) {
 func (s *Server) routeSelf(mux *http.ServeMux) {
 	mux.HandleFunc("GET /self", s.withSelf(s.selfPage))
 	mux.HandleFunc("GET /self/rejected/{day}", s.selfDraft)
+	mux.HandleFunc("GET /self/memory/{path...}", s.selfMemory)
+	mux.HandleFunc("GET /self/notices/{id}", s.withSelf(s.selfNotice))
 	mux.HandleFunc("GET /api/self", s.withSelfAPI(s.apiSelf))
 	mux.HandleFunc("GET /api/self/tidy/{day}", s.apiSelfTidy)
 	mux.HandleFunc("POST /api/self/notes", s.withSelfAPI(s.apiSelfNote))
 	mux.HandleFunc("POST /api/self/sleep", s.apiSelfSleep)
-	mux.HandleFunc("POST /api/self/dates", s.withSelfAPI(s.apiSelfDates))
-	mux.HandleFunc("GET /api/self/improvements", s.withSelfAPI(s.apiSelfImprovements))
-	mux.HandleFunc("POST /api/self/improvements/{id}", s.withSelfAPI(s.apiDecideSelfImprovement))
 	mux.HandleFunc("GET /api/self/core", s.apiSelfCore)
 	mux.HandleFunc("PUT /api/self/core", s.apiSetSelfCore)
 }

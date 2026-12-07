@@ -35,7 +35,7 @@ func TestScheduleWorkerAPIAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	job := schedule.Job{Name: "daily", To: "local-claude", Daily: "06:00", Slot: now}
+	job := schedule.Job{Name: "daily", To: "local-claude", Schedule: "every day 06:00", Slot: now}
 	if err := d.Enqueue("sched-daily-2026-11-24-0600", job, "prompt", now); err != nil {
 		t.Fatal(err)
 	}

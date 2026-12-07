@@ -33,6 +33,7 @@ func TestAgentLaunchContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", base)
+	t.Setenv("CODEX_HOME", base)
 	records := makeRecords(t, filepath.Join(base, "records"))
 	outside := filepath.Join(base, "code")
 	if err := os.Mkdir(outside, 0700); err != nil {
@@ -53,7 +54,10 @@ printf '%s\000' "$@"
 	list := fmt.Sprintf(`{"default":"work","logins":{
 		"work":{"claude":[%q,"work"],"codex":[%q,"work"],"codex_home":%q},
 		"personal":{"claude":[%q,"personal"],"codex":[%q,"personal"]}
-	}}`, mock, mock, base, mock, mock)
+	},"profiles":{
+		"codex-personal":{"command":[%q,"personal"],"model":"gpt-6.2-sol","effort":"medium","fast":true},
+		"codex-standard":{"command":[%q,"standard"],"fast":false}
+	}}`, mock, mock, base, mock, mock, mock, mock)
 	if err := os.WriteFile(filepath.Join(base, "logins.json"), []byte(list), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +76,9 @@ printf '%s\000' "$@"
 	// for a login whose billing is not written.
 	claudeModel := []string{"--model", "opus", "--effort", "medium"}
 	codexModel := []string{"-m", "gpt-6.2-sol", "-c", `model_reasoning_effort="medium"`}
+	standardSpeed := []string{"-c", "features.fast_mode=false", "-c", "features.ultrafast_mode=false", "-c", "service_tier=default"}
+	fastSpeed := []string{"-c", "features.fast_mode=true", "-c", "features.ultrafast_mode=false", "-c", "service_tier=fast"}
+	codexNetwork := []string{"-c", "sandbox_workspace_write.network_access=true"}
 	for _, c := range []struct {
 		name, dir, kind, login, memory string
 		input, args                    []string
@@ -81,9 +88,13 @@ printf '%s\000' "$@"
 		{"claude here", outside, "claude", "personal", "0", []string{"claude", "--login=personal", "--here", "--memory", "--yolo", "--", "--yolo"},
 			slices.Concat([]string{"personal"}, claudeModel, []string{"--append-system-prompt", prompt, "--settings", claudeSettings + `,"sandbox":{"enabled":false}}`, "--add-dir", records, "--dangerously-skip-permissions", "--", "--yolo"})},
 		{"codex default", records, "codex", "work", "unset", []string{"codex"},
-			slices.Concat([]string{"work"}, codexModel, []string{"-c", "sandbox_workspace_write.network_access=true", "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", codexPrompt})},
+			slices.Concat([]string{"work"}, codexModel, standardSpeed, codexNetwork, []string{"-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", codexPrompt})},
 		{"codex here", outside, "codex", "personal", "unset", []string{"codex-personal", "--here", "--memory", "--yolo", "resume", "--last"},
-			slices.Concat([]string{"personal"}, codexModel, []string{"-c", "features.memories=true", "-c", "memories.generate_memories=true", "-c", "memories.use_memories=true", "-c", codexPrompt, "--yolo", "resume", "--last"})},
+			slices.Concat([]string{"personal"}, codexModel, fastSpeed, []string{"-c", "features.memories=true", "-c", "memories.generate_memories=true", "-c", "memories.use_memories=true", "-c", codexPrompt, "--yolo", "resume", "--last"})},
+		{"codex explicit standard", records, "codex", "codex-standard", "unset", []string{"codex", "--login", "standard", "--", "service_tier=fast"},
+			slices.Concat([]string{"standard"}, codexModel, standardSpeed, codexNetwork, []string{"-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", codexPrompt, "--", "service_tier=fast"})},
+		{"codex native override", records, "codex", "personal", "unset", []string{"codex-personal", "-c", "service_tier=default"},
+			slices.Concat([]string{"personal"}, codexModel, fastSpeed, codexNetwork, []string{"-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", codexPrompt, "-c", "service_tier=default"})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cmd := exec.Command(self, append([]string{"-test.run=^TestAgentLaunchContract$", "--"}, c.input...)...)

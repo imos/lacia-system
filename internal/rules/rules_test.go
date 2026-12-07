@@ -231,12 +231,12 @@ func TestEmbeddedMarksArePaired(t *testing.T) {
 		open := ""
 		for i, line := range strings.Split(string(data), "\n") {
 			switch strings.TrimSpace(line) {
-			case TasksBegin, NoTasksBegin:
+			case TasksBegin, NoTasksBegin, FamilyBegin:
 				if open != "" {
 					t.Errorf("%s:%d: %s opens inside %s", e.Name(), i+1, line, open)
 				}
 				open = line
-			case TasksEnd, NoTasksEnd:
+			case TasksEnd, NoTasksEnd, FamilyEnd:
 				if open == "" || strings.TrimPrefix(strings.TrimSpace(line), "<!-- /") != strings.TrimPrefix(open, "<!-- ") {
 					t.Errorf("%s:%d: %s does not close %q", e.Name(), i+1, line, open)
 				}
@@ -245,6 +245,35 @@ func TestEmbeddedMarksArePaired(t *testing.T) {
 		}
 		if open != "" {
 			t.Errorf("%s: %s is not closed", e.Name(), open)
+		}
+	}
+}
+
+// Records for work alone meet a secretary, not a member of the family: the
+// lines about family life and children are left out of the voice. Records
+// whose use is not known yet keep them, as they always had.
+func TestFamilyFollowsTheUsage(t *testing.T) {
+	root := t.TempDir()
+	if !Family(root) || !Family("") {
+		t.Fatal("without a profile, the family lines must stay")
+	}
+	os.MkdirAll(filepath.Join(root, "memory"), 0o755)
+	profile := filepath.Join(root, "memory", "profile.md")
+	for usage, want := range map[string]bool{"": true, "個人用": true, WorkUsage: false, "仕事と家庭": true} {
+		os.WriteFile(profile, []byte("# 基本の情報と好み\n\n## 基本の情報\n\n- 呼び名：テスト\n- 主な使い道："+usage+"\n"), 0o644)
+		if Family(root) != want {
+			t.Errorf("usage %q: Family=%v, want %v", usage, !want, want)
+		}
+		voice, err := Load(root, Voice, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		has := strings.Contains(voice, "### 家族のひとりとして") && strings.Contains(voice, "### お子さんと話すとき")
+		if has != want || strings.Contains(voice, "<!--") || strings.Contains(voice, "\n\n\n") {
+			t.Errorf("usage %q: the voice is not in shape (family lines: %v)", usage, has)
+		}
+		if !strings.Contains(voice, "## ご相談の受け方") || !strings.Contains(voice, "秘書をしている女の子です。") {
+			t.Errorf("usage %q: the rest of the voice must stay", usage)
 		}
 	}
 }

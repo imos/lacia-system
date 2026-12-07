@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/imos/lacia-system/internal/agentcli"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/imos/lacia-system/internal/agentcli"
 
 	"github.com/imos/lacia-system/internal/effect/disk"
 	"github.com/imos/lacia-system/internal/effect/program"
@@ -176,7 +177,7 @@ func nightStopped(c *serveConfig, def schedule.Definition) string {
 	if def.Enabled {
 		return ""
 	}
-	if def.Daily == "" {
+	if def.At == "" {
 		return "self-at = offなので、夜の処理を止めています。書き留めとページは使えます。"
 	}
 	return "S0001のroutine.local.mdで夜の処理を止めています。書き留めとページは使えます。"
@@ -193,7 +194,7 @@ func nightSummary(c *serveConfig) string {
 }
 
 func nightSummaryFor(c *serveConfig, def schedule.Definition) string {
-	at := def.Daily
+	at := def.At
 	switch off := nightStopped(c, def); {
 	case off != "":
 		return off

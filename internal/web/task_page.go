@@ -32,36 +32,36 @@ type taskData struct {
 	Body        template.HTML
 	ReviewSince string
 	// CanTellPeer shows the form that passes a message on to the chat side.
-	CanTellPeer   bool
-	Told          []request.Request // what was passed on about this task
-	Parent        *task.Task
-	Children      []task.Task
-	Artifacts     []string
-	PastMaterials []pastMaterial
-	ArtifactInfo  []artifactInfo
-	StoredInfo    []artifactInfo
-	History       []historyGroup
-	Rounds        []roundView // how the task came to be, oldest first
-	OlderRounds   []roundView // the rounds before those
-	Unrevised     []string    // why the last change of status was refused at first
-	Notes         template.HTML
-	Recent        []string // latest entries of the history
-	HasLog        bool
-	LogName       string // log.md or log.jsonl
-	Undo          *completionUndo
-	StatusVersion string
-	Stored        []task.StoredFile // files/ of the task, which Git does not hold
-	StoredSum     string
-	Pinned        bool
-	ExpiresOn     string
-	Flash         string
-	CanAsk        bool
-	Requests      []request.Exchange
-	Warnings      []task.Warning // shape and wording problems, for whoever edits the task next
-	Handovers     []handover.Handover
-	PastHandovers []handover.Handover
-	Notices       []handover.Handover
-	Waits         []wait.Wait // what the task waits for outside a conversation
+	CanTellPeer bool
+	Told        []request.Request // what was passed on about this task
+	Parent      *task.Task
+	// Routine is the routine whose own task this is, and its title.
+	Routine, RoutineTitle string
+	Children              []task.Task
+	Artifacts             []string
+	PastMaterials         []pastMaterial
+	ArtifactInfo          []artifactInfo
+	StoredInfo            []artifactInfo
+	History               []historyGroup
+	Rounds                []roundView // how the task came to be, oldest first
+	OlderRounds           []roundView // the rounds before those
+	Notes                 template.HTML
+	Recent                []string // latest entries of the history
+	HasLog                bool
+	LogName               string // log.md or log.jsonl
+	Undo                  *completionUndo
+	StatusVersion         string
+	Stored                []task.StoredFile // files/ of the task, which Git does not hold
+	StoredSum             string
+	Pinned                bool
+	ExpiresOn             string
+	Flash                 string
+	CanAsk                bool
+	Requests              []request.Exchange
+	Handovers             []handover.Handover
+	PastHandovers         []handover.Handover
+	Notices               []handover.Handover
+	Waits                 []wait.Wait // what the task waits for outside a conversation
 }
 
 func (s *Server) task(w http.ResponseWriter, r *http.Request) {
@@ -76,9 +76,16 @@ func (s *Server) task(w http.ResponseWriter, r *http.Request) {
 	if t.Status.Closed() {
 		row.HandoverConditions = nil
 	}
-	row.ReadyReviewPending = s.readyReviewPending(t)
 	data := taskData{Task: t, ListStatus: row.ListStatus, Conditions: row, Owner: s.ownerOf(t), Keeper: s.keeperOf(t), Waits: watched,
 		Body: renderMarkdown(t.Body, t.Dir), Children: s.Store.Children(t.ID), Flash: r.URL.Query().Get("flash")}
+	if t.RoutineOf != "" {
+		data.Routine, data.RoutineTitle = t.RoutineOf, t.RoutineOf
+		for _, job := range s.routineJobs() {
+			if job.ID == t.RoutineOf {
+				data.RoutineTitle = job.Title
+			}
+		}
+	}
 	if parent, err := s.Store.Get(t.Parent); t.Parent != "" && err == nil {
 		data.Parent = &parent
 	}
@@ -140,13 +147,8 @@ func (s *Server) task(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rounds := task.Rounds(lines)
-	data.Unrevised = task.Unrevised(t, rounds)
 	data.OlderRounds, data.Rounds = roundViews(rounds, t.Dir, s.Store.Location())
 	s.addMaterialInfo(&data, lines)
-	if !t.Status.Closed() {
-		data.Warnings = append(task.Check(t, s.Store.Files(t)), task.Lint(t.Body)...)
-		data.Warnings = append(data.Warnings, s.Store.FileWarnings(t)...)
-	}
 	s.render(w, http.StatusOK, "task", t.ID+" "+t.Title, data)
 }
 

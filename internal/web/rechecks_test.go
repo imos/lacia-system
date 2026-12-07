@@ -11,7 +11,6 @@ import (
 	"github.com/imos/lacia-system/internal/caller"
 	"github.com/imos/lacia-system/internal/request"
 	"github.com/imos/lacia-system/internal/task"
-	"github.com/imos/lacia-system/internal/todo"
 )
 
 // soon is a time the store, which runs on the real clock, takes as a first
@@ -63,9 +62,6 @@ func TestARecheckIsRegisteredAskedAndRecordedThroughTheAPI(t *testing.T) {
 	}
 	if _, home, _ := get(t, handler, "/"); !strings.Contains(home, label) {
 		t.Error("the home page lacks the rounds")
-	}
-	if list := todo.Render(store, time.Now()); !strings.Contains(list, label) || !strings.Contains(list, got.RecheckState()) {
-		t.Errorf("TODO.md lacks the rounds:\n%s", list)
 	}
 
 	// Before the round, nothing is asked.

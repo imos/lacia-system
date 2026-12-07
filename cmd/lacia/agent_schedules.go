@@ -107,7 +107,7 @@ func (r scheduleConversations) run(ctx context.Context, execution schedule.Execu
 			"原文で頼まれたブラウザーの読み取りは、Webから届いたという理由で許可を聞き直さず、端末で決められたブラウザーの手順に従って進めてください。ブラウザーや操作ツールが承認を求めたときは、その画面での承認を待ちます。拒否された操作は止め、承認の代行や、別の手段での試し直しはしません。\n" +
 			"返事は元のチャットに届きます。確かめたことと、できなかったことを書いてください。ブラウザーの承認で止まったときは、分かる範囲で対象サイト、承認が要る操作、確認できた範囲、実行していない操作を伝えてください。承認のために開く画面が分かるときはその場所を示し、承認後は元のWeb画面で同じ用件の続きを頼めることを伝えてください。\n"
 	}
-	if path, err := os.Executable(); err == nil {
+	if path, err := lastingSelf(); err == nil {
 		env = append(env, "LACIA_BIN="+path)
 	}
 	if kind == caller.Claude {

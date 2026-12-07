@@ -100,9 +100,10 @@ func (s *Store) ResolveRoutineMatters(id string, tokens []string, actor string) 
 	if err != nil {
 		return Task{}, false, err
 	}
-	if !t.Routine {
-		return Task{}, false, fmt.Errorf("定期タスクのIDを指定してください")
+	if !t.Routine && t.RoutineOf == "" {
+		return Task{}, false, fmt.Errorf("定期タスクか、定期タスクのタスクのIDを指定してください")
 	}
+	own := !t.Routine
 	return s.update(id, func(doc *Doc, now time.Time) (Event, error) {
 		state, err := readRoutineActions(*doc)
 		if err != nil {
@@ -124,6 +125,10 @@ func (s *Store) ResolveRoutineMatters(id string, tokens []string, actor string) 
 			return Event{}, err
 		}
 		const note = "解決を確かめた用件を、対応の一覧から外しました。"
+		settled := (status == Waiting || status == Review && !state.ManagedReview && wasManaged) && len(state.Items) == 0 && !hasOpenItem(doc.Body)
+		if own && settled {
+			return changeStatus(doc, now, status, Done, actor, note+"実行から分かったことが、すべて片づきました。"), nil
+		}
 		if status == Review && !state.ManagedReview && wasManaged {
 			return changeStatus(doc, now, Review, Waiting, actor, note), nil
 		}

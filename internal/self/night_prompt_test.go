@@ -221,8 +221,7 @@ func TestNightPromptOverTheLimitTellsTheRealLimit(t *testing.T) {
 // items it could shorten and their lengths.
 func TestSleepTellsEveryProblemAtOnce(t *testing.T) {
 	k := keeper(t)
-	k.updateState(func(s *state) { s.Counted = true })
-	base := strings.Replace(doc(3900, 100), "\n\n## 仕事モードで", "\n- 結論を先に聞きたい方です。（11月16日から、1日）\n\n## 仕事モードで", 1)
+	base := strings.Replace(doc(3900, 100), "\n\n## 仕事モードで", "\n- 結論を先に聞きたい方です。（11月16日から、3日）\n\n## 仕事モードで", 1)
 	if err := k.Records.WriteFileNoSync(k.Name, []byte(base), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -230,10 +229,10 @@ func TestSleepTellsEveryProblemAtOnce(t *testing.T) {
 	k.Think = func(_ context.Context, p string) (string, error) {
 		prompts = append(prompts, p)
 		if len(prompts) == 1 {
-			grown := strings.Replace(base, "1日）", "3日）", 1)
+			grown := strings.Replace(base, "3日）", "2日）", 1)
 			return answer(strings.Replace(grown, "\n\n## 仕事モードで", "\n- "+strings.Repeat("う", 1100)+"\n\n## 仕事モードで", 1), "足しました。"), nil
 		}
-		return answer(strings.Replace(base, "1日）", "2日）", 1), "直しました。"), nil
+		return answer(strings.Replace(base, "3日）", "4日）", 1), "直しました。"), nil
 	}
 	k.AddNote(Note{Text: "また結論を先に求められました。"})
 	night, err := k.Sleep(context.Background(), false)
@@ -241,7 +240,7 @@ func TestSleepTellsEveryProblemAtOnce(t *testing.T) {
 		t.Fatalf("night = %+v, %v, prompts = %d", night, err, len(prompts))
 	}
 	for _, want := range []string{
-		"増やすのは1晩に1日までです",
+		"日数は減らさないでください",
 		"「わたし自身」の節が5,0",
 		"この節では、あと",
 		"#### 「わたし自身」の節で減らす候補",

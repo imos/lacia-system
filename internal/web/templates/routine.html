@@ -22,7 +22,12 @@
 {{if .Artifacts}}<h3>成果物</h3>{{template "task-artifacts" .Artifacts}}{{end}}
 {{if .Stored}}<h3>大きな成果物</h3><ul class="files">{{range .Stored}}<li><a href="{{.URL}}">{{.Title}}</a> <code>{{.Path}}</code> <span class="hint">{{.At}}</span> <span class="due">{{size .Size}}</span></li>{{end}}</ul>{{end}}
 {{template "task-notes" .Notes}}
-{{template "task-warnings" .Warnings}}
+</section>{{end}}
+
+{{with .OwnTasks}}<section id="own-tasks">
+<h2>この定期タスクのタスク</h2>
+<p class="hint">実行で見つかったことは、この定期タスクが持つ1つのタスクで追います。閉じていないタスクがいまのタスクで、次の回もそこへ足します。</p>
+<ul class="rows">{{range .}}<li><a href="{{taskURL .ID}}">{{.ID}} {{.Title}}</a> <span class="status {{.Status}}">{{taskListLabel .Status}}</span>{{if not .Status.Closed}} <span class="count">いまのタスク</span>{{end}}</li>{{end}}</ul>
 </section>{{end}}
 
 {{with .Handoffs}}<section id="handoffs">
@@ -35,8 +40,8 @@
 {{range .Requests}}<div class="exchange">
 <p class="meta"><span class="status req-{{.Status}}">{{.Label}}</span> {{clock .Created}}{{if .Sender}} レイシアの別の会話（{{.Sender}}）から{{else if .From}} {{.From}}から{{else if .Source}} {{.Source}}から{{end}}</p>
 <p class="asked">{{.Text}}</p>
-{{with .Result}}<div class="reply"><p class="meta">結果の返事</p>{{markdown .Reply}}</div>{{else}}
-{{with .Progress}}<div class="reply"><p class="meta">途中のお知らせ</p>{{markdown .Reply}}</div>{{else}}{{if .Reply}}<div class="reply"><p class="meta">{{if .ReplyLabel}}{{.ReplyLabel}}{{else}}返事{{end}}</p>{{markdown .Reply}}</div>{{end}}{{end}}
+{{with .Result}}<div class="reply"><p class="meta">結果の返事</p>{{markdownIn $.Data.Dir .Reply}}</div>{{else}}
+{{with .Progress}}<div class="reply"><p class="meta">途中のお知らせ</p>{{markdownIn $.Data.Dir .Reply}}</div>{{else}}{{if .Reply}}<div class="reply"><p class="meta">{{if .ReplyLabel}}{{.ReplyLabel}}{{else}}返事{{end}}</p>{{markdownIn $.Data.Dir .Reply}}</div>{{end}}{{end}}
 {{end}}
 {{if .Error}}<p class="notice">{{.Error}}</p>{{end}}
 </div>{{end}}
@@ -64,6 +69,7 @@
 <section class="definition">
 <h2 id="definition">定義</h2>
 <p>{{if .Err}}{{.Err}}{{else if .Builtin}}{{.When}}に、サーバーが自分で実行する設定です。会話は起動しません。{{else}}{{.When}}に、{{if eq .ID "S0001"}}夜の処理専用の会話{{else if .Side}}定期処理用の会話{{else}}窓口の会話{{end}}で実行する設定です。{{if .To}}宛先は<code>{{.To}}</code>です。{{end}}{{if not .Enabled}}設定はオフです。{{end}}{{end}}{{if .DefinitionURL}} <a href="{{.DefinitionURL}}">定義を開く</a>{{end}}</p>
+{{if and .SchedulePlan (not .Err)}}<pre class="routine-plan">{{.SchedulePlan}}</pre>{{end}}
 {{if .Definition.Layered}}<p>{{.Source}}。</p>
 <table class="tasks"><thead><tr><th>項目</th><th>値</th><th>出どころ</th></tr></thead><tbody>{{range .Definition.Settings}}<tr><td><code>{{.Key}}</code></td><td>{{.Value}}</td><td>{{.Source}}</td></tr>{{end}}</tbody></table>
 {{if .Definition.Note}}<p>{{.Definition.Note}}</p>{{end}}

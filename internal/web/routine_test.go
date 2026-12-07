@@ -17,7 +17,6 @@ import (
 	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
 	"github.com/imos/lacia-system/internal/testrecords"
-	"github.com/imos/lacia-system/internal/todo"
 )
 
 func setupRoutine(t *testing.T) (*Server, http.Handler) {
@@ -32,7 +31,7 @@ func setupRoutine(t *testing.T) (*Server, http.Handler) {
 	if err = os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(dir, "routine.md"), []byte("---\nid: S1001\ntitle: GitHubの確認\narea: work\ndaily: \"09:00\"\nlegacy_name: github\n---\n\n確認してください。"), 0644); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, "routine.md"), []byte("---\nid: S1001\ntitle: GitHubの確認\narea: work\nschedule: \"every day 09:00\"\nlegacy_name: github\n---\n\n確認してください。"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{Store: store, Routines: routine.NewStore(root)}
@@ -164,7 +163,7 @@ func TestRoutineDefinitionLinkUsesRecordedPath(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(file, []byte("---\nid: S1001\ntitle: 朝の確認\ndaily: 09:00\n---\n\n確認してください。\n"), 0o644); err != nil {
+			if err := os.WriteFile(file, []byte("---\nid: S1001\ntitle: 朝の確認\nschedule: every day 09:00\n---\n\n確認してください。\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			store, err := task.Open(root)
@@ -246,9 +245,6 @@ func TestTaskAfterRunAPIAndFailedResult(t *testing.T) {
 	if _, body, _ := get(t, h, page); !strings.Contains(body, `href="/routines/S1001">S1001</a>次回終了後再開`) {
 		t.Fatalf("task page lacks configured routine: %s", body)
 	}
-	if body := todo.Render(s.Store, since); !strings.Contains(body, "定期タスク S1001次回終了後再開") {
-		t.Fatalf("TODO lacks registered wait: %s", body)
-	}
 	loc := s.Store.Location()
 	run := schedule.Run{ID: "test-run", At: since.Add(time.Minute).In(loc), Finished: since.Add(2 * time.Minute), Outcome: schedule.RunFailed, Summary: "検証用の失敗です。"}
 	month := run.At.Format("2006-01")
@@ -277,9 +273,6 @@ func TestTaskAfterRunAPIAndFailedResult(t *testing.T) {
 			t.Fatalf("%s lacks link to %s: %s", url, ref, body)
 		}
 	}
-	if body := todo.Render(s.Store, now); !strings.Contains(body, "[待っていた実行の結果]("+ref+")") {
-		t.Fatalf("TODO lacks result link: %s", body)
-	}
 	if code, body, _ := get(t, h, "/routines/S1001?month="+month); code != http.StatusOK || !strings.Contains(body, `id="`+run.Anchor()+`"`) || !strings.Contains(body, run.Summary) {
 		t.Fatalf("result page = %d: %s", code, body)
 	}
@@ -300,7 +293,7 @@ func TestRoutineReceiptPageAndIndividualCompletion(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(file, []byte("---\nid: S1001\ntitle: 朝の確認\narea: work\ndaily: 09:00\nlegacy_name: daily\n---\n"), 0o644); err != nil {
+			if err := os.WriteFile(file, []byte("---\nid: S1001\ntitle: 朝の確認\narea: work\nschedule: every day 09:00\nlegacy_name: daily\n---\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			store, err := task.Open(root)

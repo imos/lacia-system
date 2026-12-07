@@ -141,9 +141,6 @@ type Keeper struct {
 	// ImproveTell turns on the candidates for mending the mechanism and
 	// hands them to the conversation. Nil on a profile that keeps no tasks.
 	ImproveTell func(notice, text string) error
-	// TaskState names the present state of a task a candidate became, for
-	// the rewrite prompt. It may be nil.
-	TaskState func(id string) string
 	// Saved is called after the document changed.
 	Saved func(Night)
 	Now   func() time.Time
@@ -156,8 +153,6 @@ type Keeper struct {
 type state struct {
 	Since   time.Time `json:"since"`    // materials before this are already digested
 	LastDay string    `json:"last_day"` // the day the timer last fired
-	// Counted is set once the items from before the counts were counted.
-	Counted bool `json:"counted,omitempty"`
 }
 
 func (k *Keeper) now() time.Time {
@@ -377,13 +372,7 @@ func (k *Keeper) Sleep(ctx context.Context, force bool) (Night, error) {
 	if oldest := started.Add(-72 * time.Hour); since.Before(oldest) {
 		since = oldest
 	}
-	today := started.In(k.Zone()).Format(time.DateOnly)
-	// A document from before the items carried days gets them here. They
-	// are saved with the next accepted version.
-	previous := k.backdate(strings.TrimSpace(k.Document()), today)
-	// Once, the items from before the counts get theirs from the versions.
-	// It is saved at once: what the night does next starts from it.
-	previous = k.recount(ctx, think, started, previous)
+	previous := strings.TrimSpace(k.Document())
 	notes := k.Notes()
 	var exchanges []Exchange
 	if k.Exchanges != nil {
@@ -461,7 +450,7 @@ func (k *Keeper) Sleep(ctx context.Context, force bool) (Night, error) {
 		return night, err
 	}
 	night.Accepted, night.Summary, night.Shortened = true, summary, shortened
-	if err := k.State.WriteFileNoSync(filepath.Join("versions", today+".md"), []byte(next+"\n"), 0o600); err != nil {
+	if err := k.State.WriteFileNoSync(filepath.Join("versions", started.In(k.Zone()).Format(time.DateOnly)+".md"), []byte(next+"\n"), 0o600); err != nil {
 		slog.Error("self version", "error", err)
 	}
 	// Digested: the notes go, and the next night looks only at what follows.
@@ -476,7 +465,7 @@ func (k *Keeper) Sleep(ctx context.Context, force bool) (Night, error) {
 	if k.Saved != nil {
 		k.Saved(night)
 	}
-	k.keepImprovements(parseImprovements(out), started)
+	k.tellImprovements(parseImprovements(out), started)
 	return night, nil
 }
 
@@ -490,7 +479,7 @@ func (k *Keeper) accept(out string, started time.Time, previous, peer string, we
 	}
 	next = stamp(next, started.In(k.Zone()).Format(time.DateOnly), previous, peer)
 	var r refusal
-	if err := checkTallies(next, started.In(k.Zone()), previous, peer); err != nil {
+	if err := checkTallies(next, started.In(k.Zone()), previous); err != nil {
 		r.problems = append(r.problems, err.Error())
 	}
 	if err := k.check(previous, next, weekly); err != nil {
@@ -566,9 +555,6 @@ func (k *Keeper) SetCore(core string) (bool, error) {
 		doc = title + "\n\nやり取りを通して、わたしがどう考えるようになったかをここに書いています。夜に書き留めや会話の記録をもとに見直します。\n\n" +
 			CoreHeading + "\n\n## " + k.Label + "で\n\nまだ、書けることがありません。\n"
 	}
-	// A core from a server that does not keep the days yet must not wipe
-	// the ones known here.
-	core = carryDates(core, doc)
 	if Core(doc) == core {
 		return false, nil
 	}
@@ -784,7 +770,7 @@ func (k *Keeper) prompt(now time.Time, previous string, notes []Note, exchanges 
 	if weekly {
 		weeklyText = "\n今夜は週に1度の見直しです。この1週間のやり取りを振り返り、考えが変わったところがあれば書き直してください。確かめられないままの見立てや、いまはもう当てはまらない見立ては省きます。今夜はふだんより多くの文を変えられます。\n"
 	}
-	improveRule, improveOutput, improveKnown := k.improvePrompt()
+	improveRule, improveOutput := k.improvePrompt()
 	replace := strings.NewReplacer(
 		rules.OwnerMark, task.OwnerName,
 		"{{IMPROVE}}", improveRule,
@@ -809,7 +795,6 @@ func (k *Keeper) prompt(now time.Time, previous string, notes []Note, exchanges 
 		"{{EXCHANGES}}", exchangeTextIn(exchanges, k.Zone()),
 	)
 	text := nightPrompt(builtin.NightRewrite, k.RewriteAddition, replace)
-	text += improveKnown
 	if peer != "" {
 		name := k.peerLabel()
 		text += "\n### " + name + "から届いた「わたし自身」\n\n下の文章と手元の「わたし自身」の節を読んで、1つにまとめてください。見方が違うところには、" + name + "でのやり取りが反映されています。どちらかの見方を省くときは、やり取りに照らして理由を確かめてください。\n\n" + peer + "\n"

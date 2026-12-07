@@ -283,7 +283,7 @@ func TestRunReportAcceptsOnlyValidResolvedKeys(t *testing.T) {
 func TestRoutineMattersCollectedInAnotherRoutineShowThere(t *testing.T) {
 	s, h := setupAreaRoutine(t)
 	root := s.Store.Root()
-	definition := "---\nid: S1011\ntitle: 夕方の確認です\ndaily: \"17:00\"\nmatters_task: S1012\n---\n\n## すること\n\n手順に従います。\n"
+	definition := "---\nid: S1011\ntitle: 夕方の確認です\nschedule: \"every day 17:00\"\nmatters_task: S1012\n---\n\n## すること\n\n手順に従います。\n"
 	if err := os.WriteFile(filepath.Join(root, "areas", "work", "routines", "S1011", "routine.md"), []byte(definition), 0o644); err != nil {
 		t.Fatal(err)
 	}

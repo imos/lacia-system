@@ -31,11 +31,14 @@ type Logins struct {
 	// SSOHint the address filled in at first.
 	Browser, SSOStart, SSOHint string
 
-	mu       sync.Mutex
-	jobs     map[string]*loginJob
-	checked  map[string]checkedStatus
-	sso      *entra.Session
-	ssoEmail string
+	mu                        sync.Mutex
+	jobs                      map[string]*loginJob
+	checked                   map[string]checkedStatus
+	sso                       *entra.Session
+	ssoEmail                  string
+	ssoSource                 *entra.Tab
+	ssoCheck                  entra.Status
+	ssoSigningIn, ssoChecking bool
 }
 
 // LoginAccount is one login the page shows and starts.

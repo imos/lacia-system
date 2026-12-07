@@ -14,6 +14,7 @@ import (
 
 	"github.com/imos/lacia-system/internal/calendar"
 	"github.com/imos/lacia-system/internal/caller"
+	"github.com/imos/lacia-system/internal/deploying"
 	"github.com/imos/lacia-system/internal/handover"
 	"github.com/imos/lacia-system/internal/request"
 	"github.com/imos/lacia-system/internal/routine"
@@ -30,8 +31,11 @@ var templateFiles embed.FS
 var staticFiles embed.FS
 
 type Server struct {
-	Store   *task.Store
-	Version string // commit the binary was built from
+	Store *task.Store
+	// NoticeLog is where the notes are kept by day, relative to the
+	// records. Empty when they are not kept.
+	NoticeLog string
+	Version   string // commit the binary was built from
 	// RestartWhenIdle keeps a request to stop once the work is done. Nil
 	// when nothing would watch for it.
 	RestartWhenIdle func() error
@@ -50,8 +54,7 @@ type Server struct {
 	// Site is the configured browser-facing address. If set, loopback
 	// callers and requests for that host can reach the pages and APIs.
 	Site string
-	// WebOwnerAuth verifies the owner through the site's existing HTTPS login.
-	WebOwnerAuth  bool
+	// WebOwnerALB verifies the owner through the signature of the ALB.
 	WebOwnerALB   string
 	ListenAddr    string
 	loopbackOwner bool
@@ -73,9 +76,9 @@ type Server struct {
 	Now  func() time.Time // replaceable in tests
 	// Requests is the queue of messages for Codex. Nil hides the request
 	// forms: the pages then only show and change tasks.
-	Requests    *request.Queue
-	ChildNotice func(parentID, threadID string) (string, bool)
-	acceptMu    sync.Mutex
+	Requests  *request.Queue
+	acceptMu  sync.Mutex
+	handoffMu sync.Mutex
 	// Calendars enables the settings page for the direct calendar connection.
 	Calendars *Calendars
 	// Schedules returns the scheduled jobs and when each last ran.
@@ -104,8 +107,11 @@ type Server struct {
 	flood floodGuard
 	// Waits holds what Lacia waits for outside a conversation, such as
 	// cluster jobs. Nil turns the commands for it off.
-	Waits              *wait.Store
-	Handovers          *handover.Store
+	Waits     *wait.Store
+	Handovers *handover.Store
+	// Deploying holds the marks of conversations putting a new build onto
+	// a server, so that two do not do it at once. Nil turns them off.
+	Deploying          *deploying.Store
 	Place              string
 	ResolveDestination func(string) (caller.Destination, error)
 	AuthorizeHandover  func(place, token string) bool
@@ -199,6 +205,16 @@ func (s *Server) changed() {
 }
 
 const invalidJSONMessage = "JSONを読み取れませんでした。形式とデータの大きさを確かめてください"
+
+// readJSON decodes a request body of at most limit bytes into v. When the
+// body cannot be read it answers 400 and reports false.
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+		return false
+	}
+	return true
+}
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -336,11 +336,10 @@ func tidyNotice(pending []TidyDay, weekly bool) string {
 func (k *Keeper) tidyPrompt(now time.Time, exchanges []Exchange, weekly bool, week []TidyDay) string {
 	// Only the names of the documents are told; their text stays here.
 	files := ""
-	if paths, _ := filepath.Glob(filepath.Join(filepath.Dir(k.Path()), "*.md")); len(paths) > 0 {
-		for _, p := range paths {
-			if name := filepath.Base(p); p != k.Path() && name != "now.md" {
-				files += "- `memory/" + name + "`\n"
-			}
+	paths, _ := filepath.Glob(filepath.Join(filepath.Dir(k.Path()), "*.md"))
+	for _, p := range paths {
+		if name := filepath.Base(p); p != k.Path() && name != "now.md" {
+			files += "- `memory/" + name + "`\n"
 		}
 	}
 	if files == "" {

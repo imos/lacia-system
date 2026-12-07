@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/imos/lacia-system/internal/effect/program"
+	"github.com/imos/lacia-system/internal/entra"
 )
 
 func loginServer(t *testing.T, accounts ...LoginAccount) http.Handler {
@@ -76,6 +77,37 @@ func TestLoginShowsTheCodeAndTakesInput(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "got:xyz") {
 		t.Errorf("the input did not reach the command:\n%s", rec.Body)
 	}
+}
+
+func TestSSOCheckReportsUnknownWithoutTheOriginalTab(t *testing.T) {
+	store, _ := setup(t)
+	h, err := (&Server{Store: store, ListenAddr: "127.0.0.1:10148", Logins: &Logins{Browser: "http://127.0.0.1:1"}}).Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const check = "/logins/sso/check"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", check, nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner check returned %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, ownerRequest("POST", check, nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("check returned %d", rec.Code)
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, ownerRequest("GET", "/logins", nil))
+		body := rec.Body.String()
+		if strings.Contains(body, "Microsoftのログインに使ったタブを確認できません") {
+			if !strings.Contains(body, "確認の試行番号") || strings.Contains(body, "ログインしています。Microsoftのマイアプリ") {
+				t.Fatal("check must show its attempt number without claiming success")
+			}
+			return
+		}
+	}
+	t.Fatal("check result was not shown")
 }
 
 func TestLoginsNeedTheOwner(t *testing.T) {
@@ -147,5 +179,23 @@ func TestLoginProfilesAreAddedAndTakenOut(t *testing.T) {
 	h.ServeHTTP(rec, ownerRequest("POST", "/logins/codex-team/remove", url.Values{"logout": {"1"}, "confirm": {"codex-team"}}))
 	if removed != "codex-team" {
 		t.Fatalf("remove = %d, removed %q", rec.Code, removed)
+	}
+}
+
+func TestCompanyLoginShowsDiagnosticAttemptID(t *testing.T) {
+	store, _ := setup(t)
+	session := entra.NewSession()
+	session.Fail()
+	h, err := (&Server{Store: store, ListenAddr: "127.0.0.1:10148", Logins: &Logins{
+		Browser: "http://127.0.0.1:9222", sso: session,
+	}}).Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, ownerRequest("GET", "/logins", nil))
+	want := "試行番号 <code>" + session.Status().AttemptID + "</code>"
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("login page status = %d, want an attempt number", rec.Code)
 	}
 }

@@ -65,14 +65,10 @@ func TestRoundsOverTheAPIAndOnThePage(t *testing.T) {
 	step(200, `{"status":"review"}`, `"begins":false`)
 	step(200, `{"status":"doing"}`, `"begins":true`, `- [ ] 直す`)
 	save(body(first+"\n- 4つ目です。", "- [ ] 直す"))
-	step(http.StatusConflict, `{"status":"review"}`, "4行残っています")
-	step(http.StatusConflict, `{"status":"review"}`, "4行残っています")
-	if code, page, _ := get(t, h, "/tasks/T1002"); code != 200 || strings.Contains(page, "直っていないまま") {
-		t.Errorf("the notice is shown while the round goes on (%d)", code)
-	}
-	step(200, `{"status":"review"}`)
+	// A report that kept the last round is let through, with a warning.
+	step(200, `{"status":"review"}`, "4行残っています")
 	code, page, _ := get(t, h, "/tasks/T1002")
-	for _, want := range []string{"これまでの経緯", "2026-11-12にいただいたご依頼を受け、調べました。", "この回に本文から消えた項目", "- [ ] 直す", "このときの本文", "「今回したこと」が直っていないまま、状態を変えました。"} {
+	for _, want := range []string{"これまでの経緯", "2026-11-12にいただいたご依頼を受け、調べました。", "この回に本文から消えた項目", "- [ ] 直す", "このときの本文"} {
 		if code != 200 || !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q (%d)", want, code)
 		}

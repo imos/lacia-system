@@ -84,6 +84,11 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "レイシアをビルドできませんでした。対象は $Commit です。"
         }
+        # lacia setup places the launcher it finds beside the binary.
+        & $goPath -C $source build -mod=readonly -trimpath -buildvcs=true -o (Join-Path $buildDirectory 'lacia-launcher.exe') ./cmd/lacia-launcher
+        if ($LASTEXITCODE -ne 0) {
+            throw "レイシアの入口をビルドできませんでした。対象は $Commit です。"
+        }
 
         $metadata = & $goPath version -m $binary
         if ($LASTEXITCODE -ne 0 -or !($metadata -match "\bvcs\.revision=$Commit$") -or !($metadata -match '\bvcs\.modified=false$')) {

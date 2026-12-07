@@ -59,7 +59,7 @@ func TestExplicitRoutineMatters(t *testing.T) {
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				t.Fatal(err)
 			}
-			def := "---\nid: " + tc.id + "\narea: work\ndaily: 09:00\n---\n確かめます。"
+			def := "---\nid: " + tc.id + "\narea: work\nschedule: every day 09:00\n---\n確かめます。"
 			if err := os.WriteFile(filepath.Join(dir, "routine.md"), []byte(def), 0644); err != nil {
 				t.Fatal(err)
 			}

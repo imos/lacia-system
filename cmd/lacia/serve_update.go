@@ -99,19 +99,6 @@ func updateFacts(ctx context.Context) ([]update.Release, time.Time, error) {
 	return releases, installed, err
 }
 
-// findUpdate compares this binary with the releases at the time due; a
-// build from a clone, with what it has not of its upstream and the releases.
-func findUpdate(ctx context.Context, due time.Time) (update.Notice, error) {
-	if !update.Comparable(release) {
-		return findDevelopment(ctx, due)
-	}
-	releases, installed, err := updateFacts(ctx)
-	if err != nil {
-		return update.Notice{}, err
-	}
-	return update.Check(release, releases, installed, due), nil
-}
-
 // checkUpdate is the daily check of S0004 on this server. The receipts of
 // the notices the check found resolved are closed here.
 func (sc *serveSchedules) checkUpdate(ctx context.Context, e schedule.Execution) (routine.Result, error) {
@@ -128,14 +115,14 @@ func (sc *serveSchedules) checkUpdate(ctx context.Context, e schedule.Execution)
 // a single failure only goes into the history of the runs. state keeps the
 // count of the failures.
 func runUpdateCheck(ctx context.Context, state *disk.Dir, due time.Time) (routine.Result, error) {
-	if !update.Comparable(release) && cloneSource() == "" {
-		return routine.Result{Nothing: true, Summary: "リリースではないビルドで、比べるクローンもないので、確かめませんでした。"}, nil
+	if !update.Comparable(release) {
+		return routine.Result{Nothing: true, Summary: "リリースではないビルドなので、確かめませんでした。"}, nil
 	}
 	var failures updateCheckState
 	if data, err := state.ReadFile(updateCheckFile); err == nil {
 		json.Unmarshal(data, &failures)
 	}
-	notice, err := findUpdate(ctx, due)
+	releases, installed, err := updateFacts(ctx)
 	if err != nil {
 		if failures.Failures++; failures.Failures == 1 {
 			failures.Since = due
@@ -150,11 +137,12 @@ func runUpdateCheck(ctx context.Context, state *disk.Dir, due time.Time) (routin
 		}
 		return result, saveUpdateCheck(state, failures)
 	}
+	notice := update.Check(release, releases, installed)
 	result := routine.Result{Summary: notice.Summary(), Nothing: !notice.Needed(), Resolved: []string{"check"}}
 	if notice.Needed() {
-		result.Matters = []routine.Matter{{Key: notice.Key(), Revision: notice.Revision(), Summary: notice.Text()}}
+		result.Matters = []routine.Matter{{Key: update.Key, Revision: notice.Revision(), Summary: notice.Text()}}
 	} else {
-		result.Resolved = append(result.Resolved, notice.Key())
+		result.Resolved = append(result.Resolved, update.Key)
 	}
 	return result, saveUpdateCheck(state, updateCheckState{})
 }

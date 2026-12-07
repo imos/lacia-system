@@ -1,10 +1,5 @@
 package program
 
-import (
-	"os"
-	"path/filepath"
-)
-
 // This file lists every program lacia may start. A Program can only be made
 // here, and no other package imports os/exec (internal/effect/boundary_test.go).
 
@@ -75,11 +70,3 @@ func Lacia(path string) Program { return Program{name: path} }
 // NotifierApproval opens the local confirmation UI in the notifier that
 // started the device worker.
 func NotifierApproval(path string) Program { return Program{name: path} }
-
-// Shell is the owner's login shell, opened in the records by lacia shell.
-func Shell() Program {
-	if shell := os.Getenv("SHELL"); filepath.IsAbs(shell) {
-		return Program{name: shell}
-	}
-	return Program{name: "/bin/sh"}
-}

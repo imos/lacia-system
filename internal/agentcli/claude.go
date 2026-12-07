@@ -48,7 +48,7 @@ func (ClaudeCode) Guards() Guards {
 func (ClaudeCode) Launch(s LaunchSpec) (args, env []string) {
 	// Claude Code has only one --settings, so include both the hooks and
 	// the sandbox override when the user asks for it.
-	args = ClaudePromptArgs(s.Prompt, s.Root, s.Dir, s.Args, ClaudeSettings(s.Self, s.Yolo))
+	args = ClaudePromptArgs(s.Prompt, s.Root, s.Dir, s.Args, ClaudeSettings(s.Self, s.Yolo, s.Excludes...))
 	env = s.Env
 	if s.Memory == "" {
 		env = ClaudeWithMemoryDefault(env)
@@ -69,8 +69,23 @@ func ClaudePromptArgs(prompt, root, dir string, rest []string, settings string) 
 
 // Cross-session messages may arrive from a different permission mode. The
 // hooks acknowledge them, follow /clear, and prevent waiting in the main turn.
-func ClaudeSettings(self string, yolo bool) string {
+//
+// Claude Code reads the CLAUDE.md of a directory below where it started
+// when it reads a file there; claudeMdExcludes keeps it from reading those
+// of the directories in excludes, as of a copy of another lacia beside the
+// one it works in.
+func ClaudeSettings(self string, yolo bool, excludes ...string) string {
 	settings := map[string]any{"crossSessionInbound": "accept"}
+	var patterns []string
+	for _, dir := range excludes {
+		patterns = append(patterns, filepath.ToSlash(dir)+"/**")
+		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+			patterns = append(patterns, filepath.ToSlash(real)+"/**")
+		}
+	}
+	if len(patterns) > 0 {
+		settings["claudeMdExcludes"] = patterns
+	}
 	if self != "" {
 		hook := []map[string]string{{"type": "command", "command": "'" + strings.ReplaceAll(self, "'", `'\''`) + "' hook claude"}}
 		guards := (ClaudeCode{}).Guards()

@@ -66,11 +66,11 @@ func (sc *serveSchedules) checkOrganizationPack(ctx context.Context, e schedule.
 
 func (sc *serveSchedules) applyDailyPack(ctx context.Context, store orgpack.Store, state orgpack.State, candidate *orgpack.Snapshot, fastForward func(context.Context, orgpack.Source, string, string) (bool, error)) (routine.Result, error) {
 	resolved := []string{"check"}
-	if candidate.Commit == state.Current.Commit {
+	changes := orgpack.ChangedFiles(state.Current, candidate)
+	if len(changes) == 0 {
 		return routine.Result{Nothing: true, Summary: "組織のパックに取り込んでいない変更はありません。", Resolved: append(resolved, "update")}, nil
 	}
-	changes := orgpack.ChangedFiles(state.Current, candidate)
-	if state.Auto && state.Current.Manifest == candidate.Manifest && len(changes) != 0 {
+	if state.Current.Manifest == candidate.Manifest {
 		forward, err := fastForward(ctx, candidate.Source, state.Current.Commit, candidate.Commit)
 		if err != nil {
 			return routine.Result{}, fmt.Errorf("配布元でコミットの履歴を確かめられませんでした")
@@ -96,9 +96,6 @@ func (sc *serveSchedules) applyDailyPack(ctx context.Context, store orgpack.Stor
 }
 
 func packChangesSummary(changes []string) string {
-	if len(changes) == 0 {
-		return "対象ファイルに変更なし"
-	}
 	if len(changes) > 5 {
 		return fmt.Sprintf("%d件（%sなど）", len(changes), strings.Join(changes[:5], "、"))
 	}

@@ -40,10 +40,10 @@ func TestSystemArea(t *testing.T) {
 	write(t, root, ".lacia/config.json", `{"format": 2, "areas": ["work"]}`)
 	write(t, root, "areas/work/tasks/.gitkeep", "")
 	write(t, root, "areas/system/routines/S0002/routine.local.md", "---\nid: S0002\n---\n")
-	write(t, root, "areas/system/routines/S0003/routine.md", "---\nid: S0003\ntitle: 自分の振り返り\ndaily: 08:00\n---\n\n振り返ります。\n")
+	write(t, root, "areas/system/routines/S0003/routine.md", "---\nid: S0003\ntitle: 自分の振り返り\nschedule: every day 08:00\n---\n\n振り返ります。\n")
 	write(t, root, "areas/system/routines/S0003/routine.local.md", "---\nid: S0003\n---\n")
 	write(t, root, "areas/system/knowledge/note.md", "読まれません。\n")
-	write(t, root, "areas/work/routines/S0002/routine.md", "---\nid: S0002\ndaily: 08:00\n---\n\n点検します。\n")
+	write(t, root, "areas/work/routines/S0002/routine.md", "---\nid: S0002\nschedule: every day 08:00\n---\n\n点検します。\n")
 	write(t, root, "areas/work/routines/S1001/routine.local.md", "---\nid: S1001\n---\n")
 	r := Check(root, false)
 	if errors := strings.Join(r.Errors, "\n"); len(r.Errors) != 1 || !strings.Contains(errors, "areas/work/routines/S1001にroutine.mdのある") {
@@ -98,7 +98,7 @@ func TestProblems(t *testing.T) {
 		"log.jsonlの2行目を、JSONとして読めません",
 		"log.jsonlの3行目に、atかtypeがありません",
 		"areas/work/projects/oldにはproject.mdがありません",
-		"予約brokenの定義を読めません",
+		"最上位のschedules/が残っています",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no error containing %q in:\n%s", want, text)
@@ -134,36 +134,43 @@ func TestAreaRoutineDocument(t *testing.T) {
 	write(t, root, ".lacia/config.json", `{"format": 2, "areas": ["work"], "tasks": false}`)
 	write(t, root, ".gitignore", "/local/\n/.lacia/source/\n/areas/*/tasks/*/*/files/\n/areas/*/routines/*/files/\n")
 	const routine = "areas/work/routines/S1001"
-	write(t, root, routine+"/routine.md", "---\nid: S1001\nlegacy_name: previous\noutput: none\nweekdays: Mon\nprofile: cluster-read\ndaily: 09:00\n---\n\n## めざすこと\n\n朝の状況を確かめます。\n")
+	write(t, root, routine+"/routine.md", "---\nid: S1001\nlegacy_name: previous\noutput: none\nprofile: cluster-read\nschedule: every mon 09:00\n---\n\n## めざすこと\n\n朝の状況を確かめます。\n")
 	write(t, root, routine+"/procedure.md", "この定期タスクで使う手順です。\n")
 	write(t, root, "areas/work/memo.md", "あとで調べることです。\n")
 	write(t, root, "scripts/shared.sh", "")
 	write(t, root, "areas/system/routines/S0002/routine.local.md", "---\nid: S0002\n---\n")
 	write(t, root, "areas/system/routines/S0003/routine.local.md", "---\nid: S0003\n---\n")
 	r := Check(root, false)
-	if len(r.Errors) != 0 || len(r.Notes) != 2 {
+	// The wording of the definition is not looked at.
+	if len(r.Errors) != 0 || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "scripts") {
 		t.Fatalf("report = %+v", r)
-	}
-	notes := strings.Join(r.Notes, "\n")
-	for _, want := range []string{routine + "/routine.md:", "「ふだんの状況」がありません。", "scripts"} {
-		if !strings.Contains(notes, want) {
-			t.Errorf("no note containing %q in:\n%s", want, notes)
-		}
 	}
 }
 
-// Records copied from the template are told which of its tools are left,
-// and records whose owner keeps a Makefile of their own are not.
-func TestTemplateTools(t *testing.T) {
+// A TODO.md that an older version wrote is pointed out: nothing updates it
+// any more.
+func TestLeftTodo(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, ".lacia/config.json", `{"format": 2}`)
-	write(t, root, "Makefile", "all:\n")
-	if notes := strings.Join(Check(root, false).Notes, "\n"); strings.Contains(notes, "ひな形") {
-		t.Errorf("an own Makefile was taken for the template:\n%s", notes)
-	}
-	write(t, root, "LACIA_SOURCE", "https://github.com/imos/lacia-system.git\n")
-	write(t, root, "tools/autostart.sh", "")
-	if notes := strings.Join(Check(root, false).Notes, "\n"); !strings.Contains(notes, "以前のひな形の道具が残っています: LACIA_SOURCE、Makefile、tools。") {
+	write(t, root, "TODO.md", "# やること\n")
+	notes := strings.Join(Check(root, false).Notes, "\n")
+	if !strings.Contains(notes, "残っているTODO.mdは消してかまいません") || strings.Contains(notes, "laciaの読まない名前") {
 		t.Errorf("notes:\n%s", notes)
+	}
+}
+
+func TestCheckHistoryCountsBlankLinesAndReportsUnreadable(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "log.jsonl", "\n{\"at\":\"x\",\"type\":\"note\"}\n\nnot json\n")
+	r := &Report{}
+	checkHistory(r, filepath.Join(root, "log.jsonl"), "log.jsonl")
+	checkHistory(r, filepath.Join(root, "missing.jsonl"), "missing.jsonl")
+	if err := os.Mkdir(filepath.Join(root, "dir.jsonl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	checkHistory(r, filepath.Join(root, "dir.jsonl"), "dir.jsonl")
+	text := strings.Join(r.Errors, "\n")
+	if len(r.Errors) != 2 || !strings.Contains(text, "log.jsonlの4行目を、JSONとして読めません") || !strings.Contains(text, "dir.jsonlを読めません") {
+		t.Errorf("errors:\n%s", text)
 	}
 }

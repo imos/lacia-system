@@ -1,7 +1,6 @@
 package task
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,62 +58,22 @@ func TestRoundProblems(t *testing.T) {
 	}
 }
 
-func TestFinishRoundRefusesTwiceThenLetsThrough(t *testing.T) {
+func TestRoundEndAdvisesOnAnUnrevisedReport(t *testing.T) {
 	s := newLayoutStore(t)
 	item, _ := s.Create(NewTask{Area: "work", Title: "回を確かめる", Status: Doing})
 	first := "2026-11-24にいただいたご依頼を受け、調べました。\n\n- 1つ目です。\n- 2つ目です。\n- 3つ目です。"
 	writeBody(t, s, item.ID, roundBody(first))
-	if _, changed, err := s.FinishRound(item.ID, Review, "local-codex", ""); err != nil || !changed {
-		t.Fatalf("a first round: %v", err)
-	}
+	s.SetStatus(item.ID, Review, "local-codex", "")
 	s.SetStatus(item.ID, Doing, "local-codex", "")
 	writeBody(t, s, item.ID, roundBody(first+"\n- 4つ目です。"))
-	for i := 1; i <= MaxRoundRefusals; i++ {
-		got, changed, err := s.FinishRound(item.ID, Review, "local-codex", "")
-		if !errors.Is(err, ErrRoundUnrevised) || changed || !strings.Contains(err.Error(), "4行残っています") {
-			t.Fatalf("refusal %d: %+v %v %v", i, got, changed, err)
-		}
-		if now, _ := s.Get(item.ID); now.Status != Doing {
-			t.Fatalf("refusal %d moved the task to %s", i, now.Status)
-		}
+	before, _ := s.Get(item.ID)
+	// The status changes all the same; the conversation is told what to put right.
+	after, changed, err := s.SetStatus(item.ID, Review, "local-codex", "")
+	if err != nil || !changed || after.Status != Review {
+		t.Fatalf("%+v %v %v", after, changed, err)
 	}
-	// The owner is told in the end, and the page says what was not put right.
-	got, changed, err := s.FinishRound(item.ID, Review, "local-codex", "")
-	if err != nil || !changed || got.Status != Review {
-		t.Fatalf("the third change: %+v %v", got, err)
-	}
-	rounds, _ := s.Rounds(got)
-	if len(rounds) != 2 || len(Unrevised(got, rounds)) != 1 || len(rounds[0].Unrevised) != 0 {
-		t.Fatalf("rounds = %+v", rounds)
-	}
-	// A round begins with a clean count, and ends the notice once revised.
-	s.SetStatus(item.ID, Doing, "local-codex", "")
-	writeBody(t, s, item.ID, roundBody("2026-11-25にいただいたご指示を受け、直しました。"))
-	got, changed, err = s.FinishRound(item.ID, Closing, "local-codex", "")
-	if err != nil || !changed {
-		t.Fatalf("a revised round: %v", err)
-	}
-	if rounds, _ = s.Rounds(got); len(Unrevised(got, rounds)) != 0 {
-		t.Errorf("the notice stays: %+v", rounds[2])
-	}
-}
-
-func TestFinishRoundLeavesOtherChangesAlone(t *testing.T) {
-	s := newLayoutStore(t)
-	undated := roundBody("日付のない報告です。")
-	for _, status := range []Status{Cancelled, Todo} {
-		item, _ := s.Create(NewTask{Area: "work", Title: "取りやめる", Status: Doing, Body: undated})
-		if _, changed, err := s.FinishRound(item.ID, status, "", ""); err != nil || !changed {
-			t.Errorf("%s: %v", status, err)
-		}
-	}
-	item, _ := s.Create(NewTask{Area: "work", Title: "確認待ちから閉じる", Status: Review, Body: undated})
-	if _, changed, err := s.FinishRound(item.ID, Done, "", ""); err != nil || !changed {
-		t.Errorf("a task that is not being worked on: %v", err)
-	}
-	item, _ = s.Create(NewTask{Area: "work", Title: "サーバーが変える", Status: Doing, Body: undated})
-	if _, changed, err := s.SetStatus(item.ID, Review, "サーバー", ""); err != nil || !changed {
-		t.Errorf("the server's own change: %v", err)
+	if got := s.RoundTurn(before, after); len(got.Advice) != 1 || !strings.Contains(got.Advice[0], "4行残っています") {
+		t.Errorf("turn = %+v", got)
 	}
 }
 
@@ -222,7 +181,7 @@ func TestRoundTurnAdvisesOnABodyThatDidNotKeepUp(t *testing.T) {
 	s.SetStatus(item.ID, Doing, "", "")
 	s.Log(item.ID, Event{Type: EventNote, Text: "調べました。"})
 	before, _ := s.Get(item.ID)
-	after, _, err := s.FinishRound(item.ID, Review, "", "")
+	after, _, err := s.SetStatus(item.ID, Review, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,14 +230,12 @@ func TestBodyWarnings(t *testing.T) {
 		{"## 今回したこと\n\n" + many(MaxReportItems+1, "- %d件目"), "箇条書き6件"},
 		{open + many(MaxCheckItems, "- [x] %d件目を直す"), ""},
 		{open + many(MaxCheckItems+1, "- [x] %d件目を直す"), "11項目"},
-		{open + "- [x] 直しました（12月1日）。", "報告の文"},
 		{open + "- [x] 直す（案は決まりました）", ""},
 		{"## 次にすること\n\nお願いはありません。\n\n- [ ] 直す", "「直す」が、「いまの状況」の「残っていること」の外"},
 		{"## いまの状況\n\n- [ ] 直す", "「残っていること」の外"},
 		{"## いまの状況\n\n**済んでいること**\n\n- [x] 直す", "「残っていること」の外"},
 		{open + "- [ ] 直す\n\n**まだ確かめていないこと**\n\n- 動き\n\n```\n- [ ] 例\n```", ""},
 		{"## 次にすること\n\n1. 進めます。\n2. やめます。\n\n続きです。\n\n1. 調べます。", "番号付きの一覧が2つ"},
-		{"## ひとことで\n\nお返事をいただく段階です。", "「ひとことで」に「お返事」"},
 		{"## いまの資料\n\n" + many(MaxMaterials+1, "- [資料%d](artifacts/a.md)"), "10個を超えています"},
 	} {
 		got := fmt.Sprint(bodyWarnings(c.body))

@@ -203,7 +203,7 @@ func TestInterruptedRecordRequestKeepsPolicy(t *testing.T) {
 func TestDiscordAttachmentPrompt(t *testing.T) {
 	r := Request{ID: "original", ReplyTo: "discord:thread", Text: "PDFを返してください"}
 	text := Prompt(r)
-	if !strings.Contains(text, "lacia discord attach --request original --file") || !strings.Contains(text, "ファイルを添付して返す許可があるとき") {
+	if !strings.Contains(text, "lacia discord attach --request original --file") || !strings.Contains(text, "ファイルの種類は問いません") {
 		t.Fatal(text)
 	}
 	r.ReplyTo = ""

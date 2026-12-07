@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -234,9 +233,6 @@ func TestStoreUpdateAndRecovery(t *testing.T) {
 	if _, err := store.Apply(sample(t, baseCommit, "original"), opts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetAuto(true); err != nil {
-		t.Fatal(err)
-	}
 	opts.Automatic, opts.FastForward, opts.ExpectedBase = true, true, baseCommit
 	next := sample(t, newCommit, "changed")
 	wrong := opts
@@ -261,7 +257,7 @@ func TestStoreUpdateAndRecovery(t *testing.T) {
 	}
 	next.Visibility = "private"
 	state, err = store.Apply(next, opts)
-	if err != nil || !state.Auto || state.Current.Commit != newCommit || state.Previous.Commit != baseCommit {
+	if err != nil || state.Current.Commit != newCommit {
 		t.Fatalf("apply returned %+v, %v", state, err)
 	}
 	contents, err := dir.ReadFile(StateFile)
@@ -274,31 +270,39 @@ func TestStoreUpdateAndRecovery(t *testing.T) {
 	if _, err := store.Load(); err == nil {
 		t.Fatal("missed a local edit")
 	}
-	state, err = store.Rollback()
-	if err != nil || state.Auto || state.Current.Commit != baseCommit || state.Previous != nil || !maps.Equal(state.Current.Files, map[string]string{"rules/local.md": "original"}) {
-		t.Fatalf("rollback returned %+v, %v", state, err)
-	}
 }
 
-func TestStoreApprovesManifestChangeAndPreservesAutomaticPreference(t *testing.T) {
-	store, _ := testStore(t)
+// A record of a version before 2026-12-07, with the choice of lacia pack
+// mode and the copy for lacia pack rollback, still loads. The next change
+// drops both.
+func TestStoreReadsTheRecordOfOlderVersions(t *testing.T) {
+	store, dir := testStore(t)
 	opts := ApplyOptions{Area: "work", DestinationID: 20}
 	if _, err := store.Apply(sample(t, baseCommit, "base"), opts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetAuto(true); err != nil {
+	contents, err := dir.ReadFile(StateFile)
+	if err != nil {
 		t.Fatal(err)
 	}
-	candidate := sample(t, newCommit, "base")
-	candidate.Manifest.Setup.GoogleCalendarOAuth = OAuthReference{Release: "oauth-v1", Asset: "calendar.json", AssetID: 12}
-	opts.ExpectedBase = baseCommit
-	state, err := store.Apply(candidate, opts)
-	if err != nil || !state.Auto || state.Current.Commit != newCommit {
-		t.Fatalf("approved update returned %+v, %v", state, err)
+	var old map[string]any
+	if err := json.Unmarshal(contents, &old); err != nil {
+		t.Fatal(err)
 	}
-	state, err = store.Rollback()
-	if err != nil || state.Auto || state.Current.Commit != baseCommit || state.Previous.Commit != newCommit {
-		t.Fatalf("rollback returned %+v, %v", state, err)
+	old["auto"], old["previous"] = true, old["current"]
+	contents, _ = json.Marshal(old)
+	if err := dir.WriteFile(StateFile, contents, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.Load(); err != nil || state.Current.Commit != baseCommit {
+		t.Fatalf("old record: %+v, %v", state, err)
+	}
+	opts.ExpectedBase = baseCommit
+	if _, err := store.Apply(sample(t, newCommit, "changed"), opts); err != nil {
+		t.Fatal(err)
+	}
+	if contents, _ = dir.ReadFile(StateFile); strings.Contains(string(contents), `"auto"`) || strings.Contains(string(contents), `"previous"`) {
+		t.Errorf("the old fields stayed:\n%s", contents)
 	}
 }
 
@@ -370,9 +374,6 @@ func TestFetchFollowsRenameWithinOwner(t *testing.T) {
 	if _, err := store.Apply(sample(t, baseCommit, "base"), opts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetAuto(true); err != nil {
-		t.Fatal(err)
-	}
 	state, err := store.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -420,7 +421,7 @@ func TestStoreLocksInState(t *testing.T) {
 	if _, err := store.locks.Lstat(LockName(dir.Path())); err != nil {
 		t.Fatalf("no lock in the state: %v", err)
 	}
-	if _, err := NewStore(dir, nil).SetAuto(true); err == nil {
+	if _, err := NewStore(dir, nil).Apply(sample(t, newCommit, "changed"), nextOptions); err == nil {
 		t.Fatal("a store without a place for the lock changed the record")
 	}
 
@@ -432,7 +433,7 @@ func TestStoreLocksInState(t *testing.T) {
 	if err := disk.LockFile(held, true); err != nil {
 		t.Fatal(err)
 	}
-	waitsFor(t, func() { disk.UnlockFile(held) }, func() error { _, err := store.SetAuto(true); return err })
+	waitsFor(t, func() { disk.UnlockFile(held) }, func() error { _, err := store.Apply(sample(t, newCommit, "changed"), nextOptions); return err })
 }
 
 // Records of an older install keep local/organization-pack.lock, which a
@@ -451,11 +452,14 @@ func TestStoreWaitsForTheLockOfOlderVersions(t *testing.T) {
 	if err := disk.LockFile(old, true); err != nil {
 		t.Fatal(err)
 	}
-	waitsFor(t, func() { disk.UnlockFile(old) }, func() error { _, err := store.SetAuto(true); return err })
-	if state, err := store.Load(); err != nil || !state.Auto {
+	waitsFor(t, func() { disk.UnlockFile(old) }, func() error { _, err := store.Apply(sample(t, newCommit, "changed"), nextOptions); return err })
+	if state, err := store.Load(); err != nil || state.Current.Commit != newCommit {
 		t.Fatalf("change after the old lock: %+v, %v", state, err)
 	}
 }
+
+// nextOptions take in newCommit over baseCommit.
+var nextOptions = ApplyOptions{Area: "work", DestinationID: 20, ExpectedBase: baseCommit}
 
 // waitsFor runs change while a lock is held, checks that it waits, and
 // releases the lock.

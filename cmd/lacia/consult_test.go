@@ -74,7 +74,7 @@ esac
 		{[]string{"consult", "--need", "wiki", "質問"}, false, "従量課金のプロファイル（claude-enterprise）だけで"},
 		{[]string{"consult", "--need", "calendar", "質問"}, false, "読めるプロファイルが"},
 		{[]string{"consult", "--profile", "claude-enterprise", "質問"}, true, "answer from enterprise"},
-		{[]string{"consult", "--need", "personal-mail", "質問"}, true, "このプロファイルは個人用です"},
+		{[]string{"consult", "--need", "personal-mail", "質問"}, true, "あなたはレイシアです。"},
 		// Not logged in: a flat fallback is started, a metered one is not without asking.
 		{[]string{"claude-flat"}, true, "代わりに「claude-other」で起動します"},
 		{[]string{"claude-alone"}, false, "lacia claude-alone loginでログインしてから"},

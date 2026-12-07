@@ -22,7 +22,61 @@ const recentLines = 200
 // recently. With none left, a new conversation takes it. The ones tried
 // before may still acknowledge it; the first to do so acts on it.
 func (s *Server) redeliver(item handover.Handover, now time.Time, result string) {
-	next, found := s.nextConversation(item)
+	if item.IsNotice() && !item.OneWay() {
+		s.redeliverNotice(item, now, result)
+		return
+	}
+	next, found := s.nextConversation(item, false)
+	s.moveHandover(item, now, result, next, found)
+}
+
+// redeliverNotice takes a notice only to the conversation that keeps or
+// works on the task. Other conversations do not know what it is about, and
+// a new one would only acknowledge it, so a notice that has nowhere else
+// to go stays where it is until its conversation reads it. If that
+// conversation has ended, the notice is closed and its sender is told.
+func (s *Server) redeliverNotice(item handover.Handover, now time.Time, result string) {
+	if item.OwnerChange {
+		// The notice is for the previous owner only. Any other
+		// conversation, the new owner above all, has nothing to do with it.
+		if result == handover.TryEnded {
+			s.skipHandover(item, now, fmt.Sprintf("前の担当の%sが終わっていたので、ほかの会話へは届けず、記録だけ残します。", item.DestinationLabel()))
+		}
+		return
+	}
+	if next, found := s.nextConversation(item, true); found {
+		s.moveHandover(item, now, result, next, true)
+		return
+	}
+	if result == handover.TryEnded {
+		why := fmt.Sprintf("宛先の%sは終わっていて、タスクを受け持つ会話もほかにありませんでした。", item.DestinationLabel())
+		s.skipHandover(item, now, why)
+		if _, err := s.queueSenderNotice(item, false, fmt.Sprintf("タスク%sの%sを、届けられませんでした。%s", item.TaskID, subject(item), why)); err != nil {
+			slog.Warn("tell sender of ended notice", "id", item.ID, "error", err)
+		}
+		s.noteFriction(item.TaskID, fmt.Sprintf("%sからの%sは、宛先の%sが終わっていて、届けられませんでした。", item.From, subject(item), item.DestinationLabel()))
+		return
+	}
+	_, changed, err := s.Handovers.Update(item.ID, func(h *handover.Handover) bool {
+		if h.Closed() || h.Held || h.Conversation != item.Conversation {
+			return false
+		}
+		h.Held = true
+		return true
+	})
+	if err != nil {
+		slog.Warn("hold notice", "id", item.ID, "error", err)
+		return
+	}
+	if changed {
+		s.Store.Log(item.TaskID, task.Event{Type: task.EventHandover, Handover: item.ID,
+			Text: fmt.Sprintf("%sは、%sが3分以内に受け取りませんでした。ほかの会話へは回さず、%sが読むまで残します。", subject(item), item.DestinationLabel(), item.DestinationLabel())})
+		s.noteFriction(item.TaskID, fmt.Sprintf("%sから%sへの%sは、3分たっても受け取られませんでした。宛先の会話が、長いターンの途中だったのかもしれません。", item.From, item.DestinationLabel(), subject(item)))
+		s.changed()
+	}
+}
+
+func (s *Server) moveHandover(item handover.Handover, now time.Time, result string, next caller.Session, found bool) {
 	moved := handover.Try{Key: item.Conversation, Label: item.DestinationLabel(), At: item.DeliveredAt, Result: result}
 	if moved.At.IsZero() {
 		moved.At = now
@@ -44,12 +98,6 @@ func (s *Server) redeliver(item handover.Handover, now time.Time, result string)
 		h.Next, h.Conversation, h.ConversationLabel = destination, "", ""
 		if found {
 			h.Conversation, h.ConversationLabel = next.Key, next.Label()
-		} else {
-			var labels []string
-			for _, t := range h.Tried {
-				labels = append(labels, t.Text())
-			}
-			h.Then += "\n\n（この" + messageType(*h) + "は、" + strings.Join(labels, "、") + "へ届けましたが、受け取られませんでした。）"
 		}
 		h.State = handover.Queued
 		if !h.Told.IsZero() {
@@ -77,7 +125,8 @@ func (s *Server) redeliver(item handover.Handover, now time.Time, result string)
 }
 
 // nextConversation picks the conversation to try next for a message.
-func (s *Server) nextConversation(item handover.Handover) (caller.Session, bool) {
+// With holders, only the conversations that keep or work on the task count.
+func (s *Server) nextConversation(item handover.Handover, holders bool) (caller.Session, bool) {
 	t, err := s.Store.Get(item.TaskID)
 	if err != nil || t.Status.Closed() || s.Sessions == nil {
 		return caller.Session{}, false
@@ -105,6 +154,9 @@ func (s *Server) nextConversation(item handover.Handover) (caller.Session, bool)
 		if sess, ok := usable(key); ok {
 			return sess, true
 		}
+	}
+	if holders {
+		return caller.Session{}, false
 	}
 	// The history names conversations by their labels; a label belongs to
 	// one active conversation at a time.

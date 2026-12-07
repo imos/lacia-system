@@ -21,12 +21,13 @@ import (
 	"github.com/imos/lacia-system/internal/codex"
 	"github.com/imos/lacia-system/internal/effect/disk"
 	"github.com/imos/lacia-system/internal/effect/program"
+	"github.com/imos/lacia-system/internal/rules"
 )
 
 // What the records are mainly for, as memory/profile.md keeps it. T1000
 // reads it to choose what to ask first.
 const (
-	usageWork     = "仕事用"
+	usageWork     = rules.WorkUsage
 	usagePersonal = "個人用"
 )
 

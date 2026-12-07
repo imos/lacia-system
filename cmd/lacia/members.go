@@ -8,7 +8,7 @@ import (
 	"github.com/imos/lacia-system/internal/discord"
 )
 
-// runDiscord delivers approved PDF attachments, shows the members, and
+// runDiscord delivers attachments, shows the members, and
 // pauses or resumes taking a child's messages.
 func runDiscord(args []string) error {
 	if apiBase() == "" {
@@ -16,13 +16,13 @@ func runDiscord(args []string) error {
 	}
 	if len(args) > 0 && args[0] == "attach" {
 		fs := commandFlags("discord attach")
-		requestID := fs.String("request", "", "PDFを添付して返す元のDiscordの依頼ID")
-		path := fs.String("file", "", "添付するPDFのパス（サーバーの記録のlocal/からの相対パス）")
+		requestID := fs.String("request", "", "ファイルを添付して返す元のDiscordの依頼ID")
+		path := fs.String("file", "", "添付するファイルのパス（サーバーの記録のlocal/からの相対パス）")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if *requestID == "" || *path == "" || fs.NArg() != 0 {
-			return errors.New("使い方: lacia discord attach --request <依頼ID> --file <local内の相対パス.pdf>")
+			return errors.New("使い方: lacia discord attach --request <依頼ID> --file <local内の相対パス>")
 		}
 		var result discord.AttachmentResult
 		if err := apiCall("POST", "/api/discord/attachments", map[string]string{"request_id": *requestID, "path": *path}, &result); err != nil {

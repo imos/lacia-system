@@ -18,7 +18,7 @@ func TestNightDefinitionUsesOnlyItsSystemOverride(t *testing.T) {
 		dir + "routine.md":                     older,
 	})
 	d := NightDefinition(root, task.JST, NightOptions{At: "03:30"})
-	if !d.Enabled || d.Daily != "03:30" || d.Local != "" || len(Load(root)) != 0 {
+	if !d.Enabled || d.At != "03:30" || d.Local != "" || len(Load(root)) != 0 {
 		t.Fatalf("old example: %+v", d.Job)
 	}
 	if got, err := task.RoutineDir(root, task.NightRoutineID); err != nil || !strings.HasSuffix(got, filepath.FromSlash("areas/system/routines/S0001")) {
@@ -31,7 +31,7 @@ func TestNightDefinitionUsesOnlyItsSystemOverride(t *testing.T) {
 	root = records(t, workRecords, map[string]string{local: "---\nid: S0001\ndaily: 02:40\nenabled: false\n---\n\n## 夜の整理に足すこと\n\n{{EXCHANGES}}\n\n## 書き直しに足すこと\n\n文を残します。"})
 	d = NightDefinition(root, task.JST, NightOptions{At: "03:30"})
 	tidy, rewrite := d.NightAdditions()
-	if d.Enabled || d.Daily != "02:40" || d.Local != local || tidy != "{{EXCHANGES}}" || rewrite != "文を残します。" {
+	if d.Enabled || d.At != "02:40" || d.Local != local || tidy != "{{EXCHANGES}}" || rewrite != "文を残します。" {
 		t.Fatalf("override: %+v, %q, %q", d.Job, tidy, rewrite)
 	}
 	if text := d.Text("test", time.Now()); !strings.Contains(text, "daily: 02:40") || !strings.Contains(text, local) {

@@ -110,7 +110,6 @@ type roundView struct {
 	At, Summary  string
 	Report, Body template.HTML
 	Dropped      []string
-	Unrevised    bool
 }
 
 // shownRounds is how many of the last rounds are listed without opening the
@@ -120,7 +119,7 @@ const shownRounds = 12
 func roundViews(rounds []task.Round, dir string, zone *time.Location) (older, recent []roundView) {
 	views := make([]roundView, len(rounds))
 	for i, r := range rounds {
-		v := roundView{At: eventDate(r.At, zone), Summary: r.Summary(), Body: renderMarkdown(r.Body, dir), Unrevised: len(r.Unrevised) > 0}
+		v := roundView{At: eventDate(r.At, zone), Summary: r.Summary(), Body: renderMarkdown(r.Body, dir)}
 		if report := r.Report(); report != "" {
 			v.Report = renderMarkdown(report, dir)
 		}

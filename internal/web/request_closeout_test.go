@@ -38,29 +38,27 @@ func TestTasklessAskFromConversationIsRefused(t *testing.T) {
 
 func TestTaskCloseoutAfterReply(t *testing.T) {
 	for _, tc := range []struct {
-		name, answer  string
-		child, follow bool
-		change        string
-		want          task.Status
+		name, answer string
+		child        bool
+		change       string
+		want         task.Status
 	}{
-		{name: "left-doing", answer: "依頼の作業を済ませました。", follow: true, want: task.Review},
-		{name: "classified-result", answer: "[lacia-result]\n依頼の作業を済ませました。", follow: true, want: task.Review},
-		{name: "classified-child-result", answer: "[lacia-start]\n担当に任せました。", child: true, follow: true, want: task.Review},
+		{name: "left-doing", answer: "依頼の作業を済ませました。", want: task.Review},
+		{name: "classified-result", answer: "[lacia-result]\n依頼の作業を済ませました。", want: task.Review},
+		{name: "classified-child-result", answer: "[lacia-start]\n担当に任せました。", child: true, want: task.Review},
 		{name: "review-already-set", answer: "済みました。", change: "review", want: task.Review},
 		{name: "working-owner", answer: "済みました。", change: "claim", want: task.Doing},
 		{name: "pending-handover", answer: "済みました。", change: "handover", want: task.Doing},
-		{name: "condition-added-in-notice", answer: "済みました。", follow: true, change: "condition", want: task.Doing},
-		{name: "notice-resolves-task", answer: "済みました。", follow: true, change: "closing", want: task.Closing},
 		{name: "started-alone", answer: "[lacia-start]\n担当に任せました。", want: task.Doing},
 		{name: "progress-alone", answer: "[lacia-progress]\n途中です。", want: task.Doing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testTaskCloseout(t, tc.answer, tc.child, tc.follow, tc.change, tc.want)
+			testTaskCloseout(t, tc.answer, tc.child, tc.change, tc.want)
 		})
 	}
 }
 
-func testTaskCloseout(t *testing.T, answer string, child, follow bool, change string, want task.Status) {
+func testTaskCloseout(t *testing.T, answer string, child bool, change string, want task.Status) {
 	t.Helper()
 	store, s, _, _ := setupWaits(t)
 	q, err := request.Open(testDir(t, t.TempDir()))
@@ -72,40 +70,25 @@ func testTaskCloseout(t *testing.T, answer string, child, follow bool, change st
 	if err != nil {
 		t.Fatal(err)
 	}
+	last := orig.ID
 	if child {
-		_, _, err = q.Add(request.Request{ID: "child-saved-result", Kind: request.System, Source: "Codex", TaskID: orig.TaskID, ParentID: orig.ID, Text: "子が済みました。"})
+		last = "child-saved-result"
+		_, _, err = q.Add(request.Request{ID: last, Kind: request.System, Source: "Codex", TaskID: orig.TaskID, ParentID: orig.ID, Text: "子が済みました。"})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	checks := 0
 	q.Finished = func(r request.Request) {
 		s.FinishTaskRequest(r)
 		s.FinishTaskRequest(r)
-		if r.IsTaskCloseout() || !follow {
+		if r.ID == last {
 			cancel()
 		}
 	}
 	q.Work(ctx, false, func(ctx context.Context, prompt string) (string, string, error) {
 		r := request.Current(ctx)
-		if r.IsTaskCloseout() {
-			checks++
-			if strings.Contains(prompt, "元の依頼をお願いします") || r.ParentID != orig.ID {
-				t.Errorf("notice sent the original text or lost its parent: %+v", r)
-			}
-			switch change {
-			case "condition":
-				_, _, err = store.SetField(orig.TaskID, "resume_on", "2026-12-25", "trial")
-			case "closing":
-				_, _, err = store.SetStatus(orig.TaskID, task.Closing, "trial", "")
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			return "確かめました。", "", nil
-		}
 		if r.ID != orig.ID {
 			return "[lacia-result]\n結果です。", "", nil
 		}
@@ -123,62 +106,14 @@ func testTaskCloseout(t *testing.T, answer string, child, follow bool, change st
 		return answer, "", nil
 	}, nil)
 	item, err := store.Get(orig.TaskID)
-	if err != nil || item.Status != want || follow != (checks == 1) || q.Pending() != 0 {
-		t.Fatalf("closeout: status=%s (%v), checks=%d queued=%d, want %s (follow=%v)", item.Status, err, checks, q.Pending(), want, follow)
+	if err != nil || item.Status != want || q.Pending() != 0 {
+		t.Fatalf("closeout: status=%s (%v), queued=%d, want %s", item.Status, err, q.Pending(), want)
 	}
-	if follow && want == task.Review {
+	if want == task.Review && change == "" {
 		history := taskEvents(store.Root(), item)
 		last := history[len(history)-2].Event
 		if !strings.Contains(item.Next(), "続ける作業があるか") || last.Request != orig.ID || last.Action != "unfinished_request_review" {
 			t.Fatalf("missing reason: next=%q, event=%+v", item.Next(), last)
 		}
-	}
-}
-
-func TestRestartRecoversTaskCloseoutWithoutRepeating(t *testing.T) {
-	store, s, _, _ := setupWaits(t)
-	dir := testDir(t, t.TempDir())
-	q, err := request.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Requests = q
-	orig, _, err := q.Add(request.Request{ID: "original-reply", TaskID: "T1001", Text: "確認してください。"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	q.Finished = func(r request.Request) {
-		if r.IsTaskCloseout() {
-			cancel()
-			return
-		}
-		s.FinishTaskRequest(r)
-	}
-	q.Work(ctx, false, func(context.Context, string) (string, string, error) {
-		return "確かめました。", "", nil
-	}, nil)
-	restart := func() {
-		t.Helper()
-		fresh, err := request.Open(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.Requests = fresh
-		s.RecoverTaskCloseouts()
-	}
-	restart()
-	item, err := store.Get(orig.TaskID)
-	if err != nil || item.Status != task.Review {
-		t.Fatalf("pending closeout was not recovered: %s, %v", item.Status, err)
-	}
-	if _, _, err := store.SetStatus(orig.TaskID, task.Doing, "user", "新しい作業を始めます。"); err != nil {
-		t.Fatal(err)
-	}
-	restart()
-	item, err = store.Get(orig.TaskID)
-	if err != nil || item.Status != task.Doing || s.Requests.Pending() != 0 {
-		t.Fatalf("an old closeout ran again: %s, %v, pending=%d", item.Status, err, s.Requests.Pending())
 	}
 }

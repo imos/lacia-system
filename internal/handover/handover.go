@@ -3,7 +3,6 @@ package handover
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -59,70 +58,72 @@ func (t Try) Text() string {
 	return t.Label + "（3分以内に受け取りがありませんでした）"
 }
 
-// Resumption ties a new delivery to an ended one and to the owner it may replace.
-type Resumption struct {
-	Previous string `json:"previous"`
-	Original string `json:"original"`
-	Claim    string `json:"claim"`
-	Host     string `json:"host"`
-	Profile  string `json:"profile"`
-	Home     string `json:"home"`
-}
-
-// HomeFingerprint compares settings directories without copying their paths.
-func HomeFingerprint(home string) string {
-	if home != "" {
-		home = filepath.Clean(home)
-	}
-	sum := sha256.Sum256([]byte(home))
-	return hex.EncodeToString(sum[:])
-}
-
 type Handover struct {
-	Version           int         `json:"schema_version"`
-	ID                string      `json:"id"`
-	TaskID            string      `json:"task_id"`
-	WaitID            string      `json:"wait_id,omitempty"`
-	Next              string      `json:"next"`
-	Kind              string      `json:"kind,omitempty"`
-	Conversation      string      `json:"conversation,omitempty"`
-	ConversationLabel string      `json:"conversation_label,omitempty"`
-	Then              string      `json:"then"`
-	OwnerAction       string      `json:"owner_action,omitempty"`
-	From              string      `json:"from"`
-	FromKey           string      `json:"from_key,omitempty"`
-	OwnerChanges      *int        `json:"owner_changes,omitempty"`
-	Via               string      `json:"via,omitempty"`
-	State             string      `json:"state"`
-	Created           time.Time   `json:"created"`
-	Started           time.Time   `json:"started,omitzero"`
-	Runner            string      `json:"runner,omitempty"`
-	Attempt           string      `json:"attempt,omitempty"`
-	Attempts          int         `json:"attempts,omitempty"`
-	DeliveredAt       time.Time   `json:"delivered_at,omitzero"`
-	Acked             time.Time   `json:"acked,omitzero"`
-	AckedBy           string      `json:"acked_by,omitempty"`
-	ClaimPending      bool        `json:"claim_pending,omitempty"`
-	AckedLabel        string      `json:"acked_label,omitempty"`
-	AckedKey          string      `json:"acked_key,omitempty"`
-	Resume            *Resumption `json:"resume,omitempty"`
-	LaunchProfile     string      `json:"launch_profile,omitempty"`
-	AckedLaunch       bool        `json:"acked_launch,omitempty"`
-	AckedHome         string      `json:"acked_home,omitempty"`
-	LaunchHome        string      `json:"launch_home,omitempty"`
-	Ended             time.Time   `json:"ended,omitzero"`
-	TargetEnded       time.Time   `json:"target_ended,omitzero"`
-	ExitUnobserved    bool        `json:"exit_unobserved,omitempty"`
-	ExitCode          int         `json:"exit_code,omitempty"`
-	Told              time.Time   `json:"told,omitzero"`
-	Skipped           string      `json:"skipped,omitempty"`
-	FailureHandled    bool        `json:"failure_handled,omitempty"`
+	Version           int       `json:"schema_version"`
+	ID                string    `json:"id"`
+	TaskID            string    `json:"task_id"`
+	WaitID            string    `json:"wait_id,omitempty"`
+	Next              string    `json:"next"`
+	Kind              string    `json:"kind,omitempty"`
+	Conversation      string    `json:"conversation,omitempty"`
+	ConversationLabel string    `json:"conversation_label,omitempty"`
+	Then              string    `json:"then"`
+	From              string    `json:"from"`
+	FromKey           string    `json:"from_key,omitempty"`
+	OwnerChanges      *int      `json:"owner_changes,omitempty"`
+	Via               string    `json:"via,omitempty"`
+	State             string    `json:"state"`
+	Created           time.Time `json:"created"`
+	Started           time.Time `json:"started,omitzero"`
+	Runner            string    `json:"runner,omitempty"`
+	Attempt           string    `json:"attempt,omitempty"`
+	Attempts          int       `json:"attempts,omitempty"`
+	DeliveredAt       time.Time `json:"delivered_at,omitzero"`
+	Acked             time.Time `json:"acked,omitzero"`
+	AckedBy           string    `json:"acked_by,omitempty"`
+	ClaimPending      bool      `json:"claim_pending,omitempty"`
+	AckedLabel        string    `json:"acked_label,omitempty"`
+	AckedKey          string    `json:"acked_key,omitempty"`
+	Ended             time.Time `json:"ended,omitzero"`
+	TargetEnded       time.Time `json:"target_ended,omitzero"`
+	ExitCode          int       `json:"exit_code,omitempty"`
+	Told              time.Time `json:"told,omitzero"`
+	Skipped           string    `json:"skipped,omitempty"`
+	FailureHandled    bool      `json:"failure_handled,omitempty"`
 	// FailureFor identifies a notice about an earlier delivery, sent only to its sender.
 	FailureFor string `json:"failure_for,omitempty"`
+	// About is the task a notice is about, when the sender picked another
+	// task (TaskID) only to reach the conversation working on it. The
+	// notice is written in the history of both.
+	About string `json:"about,omitempty"`
+	// Held marks a notice that stays with its conversation after it was
+	// not acknowledged in time: a notice is not taken to conversations
+	// that do not know what it is about.
+	Held bool `json:"held,omitempty"`
+	// UnreadTold is when the sender was told the notice was still unread.
+	UnreadTold time.Time `json:"unread_told,omitzero"`
+	// Unread marks a notice to the sender (FailureFor) that says its
+	// notice is still unread, rather than that it could not be delivered.
+	Unread bool `json:"unread,omitempty"`
 	// Tried lists the conversations the message went to before
 	// Conversation. Any of them may still acknowledge it; the first one
 	// to do so is the one that acts on it.
 	Tried []Try `json:"tried,omitempty"`
+	// TaskTitle is the title of the task when the message was made, so
+	// that the receiver sees what it is about in its first line.
+	TaskTitle string `json:"task_title,omitempty"`
+	// Sender says who sent the message to the receiver: the server, or
+	// which conversation it is to the task. The server writes it, from
+	// roles that do not depend on where the server and the conversations
+	// run. See SenderText.
+	Sender string `json:"sender,omitempty"`
+	// Do is what the receiver is asked to do, shown on the second line.
+	// Empty means the default for the kind of message (DoText).
+	Do string `json:"do,omitempty"`
+	// OwnerChange marks the notice the server sends to the previous owner
+	// of a task. It is for that conversation only and is never taken to
+	// another one.
+	OwnerChange bool `json:"owner_change,omitempty"`
 }
 
 // TriedBy reports whether the message went to the conversation before.
@@ -138,7 +139,7 @@ func (h Handover) TriedBy(key string) bool {
 // Unanswered reports a message put into a running conversation that has not
 // acknowledged it in time.
 func (h Handover) Unanswered(now time.Time) bool {
-	return h.Conversation != "" && (h.State == Delivered || h.State == ToldDelivered) &&
+	return h.Conversation != "" && !h.Held && (h.State == Delivered || h.State == ToldDelivered) &&
 		h.Ended.IsZero() && !h.DeliveredAt.IsZero() && now.Sub(h.DeliveredAt) >= AckWithin
 }
 
@@ -154,9 +155,6 @@ func (h Handover) Validate() error {
 	}
 	if h.Kind != "" && h.Kind != KindHandover && !h.IsNotice() {
 		return errors.New("申し送りの種類は、handoverかnoticeを指定してください")
-	}
-	if h.IsNotice() && h.OwnerAction != "" {
-		return errors.New("連絡には、受け取りが遅れたときに確認待ちに出す操作を指定できません")
 	}
 	return nil
 }
@@ -178,7 +176,23 @@ func (h Handover) Late(now time.Time) bool {
 	return (h.State == Queued || h.State == Delivered) && (!h.Ended.IsZero() || now.Sub(h.Created) >= Grace)
 }
 func (h Handover) Stale(now time.Time) bool { return h.Runnable() && now.Sub(h.Created) >= StartWithin }
+
+// UnreadAfter is how long a notice may stay unread before its sender is told.
+const UnreadAfter = 10 * time.Minute
+
+// UnreadLong reports a notice to a conversation that has not read it in
+// UnreadAfter, and whose sender has not been told yet.
+func (h Handover) UnreadLong(now time.Time) bool {
+	return h.IsNotice() && !h.OneWay() && h.FromKey != "" && !h.Closed() && h.UnreadTold.IsZero() &&
+		!h.DeliveredAt.IsZero() && now.Sub(h.DeliveredAt) >= UnreadAfter
+}
+
+func (h Handover) OneWay() bool { return h.FailureFor != "" }
+
 func (h Handover) Target() string {
+	if h.Unread {
+		return "未読のお知らせ"
+	}
 	if h.FailureFor != "" {
 		return "配達失敗のお知らせ"
 	}
@@ -272,14 +286,6 @@ func (h Handover) ConditionText(now time.Time) string {
 	return h.StatusText()
 }
 
-// RequestedAction becomes visible when the delay or expiry is recorded.
-func (h Handover) RequestedAction() string {
-	if h.Told.IsZero() || h.State == Acked || h.State == Cancelled {
-		return ""
-	}
-	return h.OwnerAction
-}
-
 type Store struct {
 	dir *disk.Dir
 	Now func() time.Time
@@ -306,7 +312,7 @@ func Open(dir *disk.Dir) (*Store, error) {
 			slog.Warn("unreadable handover file", "path", path)
 			continue
 		}
-		if w.Version == 1 || w.Version == 2 && w.Resume != nil {
+		if w.Version == 1 {
 			s.items[w.ID] = &w
 		}
 	}
@@ -347,11 +353,6 @@ func (s *Store) Add(w Handover) (Handover, bool, error) {
 		w.ID = "H" + hex.EncodeToString(buf)
 	}
 	w.Version, w.State = 1, Queued
-	if w.Resume != nil {
-		// A server rolled back to the old protocol must not start this
-		// reservation without checking the launch environment.
-		w.Version = 2
-	}
 	if w.Created.IsZero() {
 		w.Created = now
 	}
@@ -402,7 +403,7 @@ func (s *Store) ConditionsByTask() map[string][]Handover {
 	items := s.List(nil)
 	for i := len(items) - 1; i >= 0; i-- {
 		h := items[i]
-		if h.IsNotice() || h.Resume != nil {
+		if h.IsNotice() {
 			continue
 		}
 		key := destination{h.TaskID, h.Next, h.WaitID, h.Conversation}

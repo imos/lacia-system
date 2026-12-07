@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,7 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/imos/lacia-system/internal/rules"
 	"github.com/imos/lacia-system/internal/task"
 )
 
@@ -25,7 +25,8 @@ func runTask(args []string) error {
 	if c.name == "log" && *c.releaseReviews {
 		return c.printReleaseReviews()
 	}
-	if readOnlyCopy(c.dir) {
+	// A mirror has no server of its own (apiForRoot gives none).
+	if readOnlyCopy(c.dir) && c.api != "" {
 		if done, err := c.readFromServer(); done {
 			return err
 		}
@@ -33,10 +34,15 @@ func runTask(args []string) error {
 	if c.name == "matters" && c.api != "" {
 		return c.routineMatters()
 	}
-	if err := c.open(); err != nil {
+	if err := c.identify(); err != nil {
 		return err
 	}
-	defer c.store.Close()
+	if c.api == "" || !serverWrites[c.name] {
+		if err := c.open(); err != nil {
+			return err
+		}
+		defer c.store.Close()
+	}
 	switch c.name {
 	case "list":
 		return outputTaskList(c.store.List(), *c.status, *c.area, *c.all, *c.asJSON)
@@ -95,11 +101,36 @@ type taskCommand struct {
 	tail, round                                                                      *int
 }
 
+// taskFlags are the flags each subcommand reads besides --root. The set is
+// shared, so the help of a subcommand shows these alone.
+var taskFlags = map[string][]string{
+	"list":    {"status", "area", "all", "json"},
+	"show":    {"json"},
+	"log":     {"tail", "rounds", "round", "json", "release-reviews"},
+	"new":     {"area", "title", "parent", "slug"},
+	"set":     {"note"},
+	"claim":   {"note"},
+	"recheck": {"every", "until", "next"},
+	"attach":  {"to", "as"},
+	"lint":    {"state"},
+}
+
+func printTaskFlags(fs *flag.FlagSet, name string) {
+	fmt.Fprintf(fs.Output(), "lacia task %sのオプション\n", name)
+	shown := flag.NewFlagSet(name, flag.ContinueOnError)
+	shown.SetOutput(fs.Output())
+	for _, n := range append([]string{"root"}, taskFlags[name]...) {
+		f := fs.Lookup(n)
+		shown.Var(f.Value, f.Name, f.Usage)
+	}
+	shown.PrintDefaults()
+}
+
 func parseTaskCommand(args []string) (*taskCommand, error) {
 	fs := commandFlags("task " + args[0])
 	c := &taskCommand{name: args[0],
 		root:           fs.String("root", "", "記録のリポジトリー"),
-		state:          fs.String("state", "", "待ちの登録状況や会話の最終利用を点検するときの、サーバーの状態ディレクトリー"),
+		state:          fs.String("state", "", "会話の最終利用を点検するときの、サーバーの状態ディレクトリー"),
 		status:         fs.String("status", "", "表示する状態（複数ならコンマで区切ります）"),
 		area:           fs.String("area", "", "領域"),
 		all:            fs.Bool("all", false, "完了したタスクと取りやめたタスクも表示します"),
@@ -118,6 +149,7 @@ func parseTaskCommand(args []string) (*taskCommand, error) {
 		until:          fs.String("until", "", "繰り返しの確認をいつまで続けるかを、日付か日時で指定します"),
 		next:           fs.String("next", "", "最初に確かめる日時です。省くと、いまから--everyで指定した間隔のあとに確かめます"),
 	}
+	fs.Usage = func() { printTaskFlags(fs, args[0]) }
 	// Flags may come before or after the positional arguments.
 	rest := args[1:]
 	for len(rest) > 0 {
@@ -167,11 +199,7 @@ func (c *taskCommand) readFromServer() (bool, error) {
 		var detail task.Detail
 		err := c.api.readTask("/api/tasks/"+url.PathEscape(c.positional[0])+"?detail=1", &detail)
 		if err == nil && detail.Markdown != "" {
-			if *c.asJSON {
-				return true, json.NewEncoder(os.Stdout).Encode(detail)
-			}
-			printTaskDetail(detail)
-			return true, nil
+			return true, c.outputDetail(detail)
 		}
 		if !warnLocalTaskRead(err) {
 			return true, err
@@ -180,11 +208,13 @@ func (c *taskCommand) readFromServer() (bool, error) {
 	return false, nil
 }
 
-// open reads the records here and finds who the history names.
+// serverWrites are the subcommands that, with a server, leave the whole
+// write to it. Reading every task here would only slow them down, so a task
+// that cannot be read is reported by `lacia doctor` instead.
+var serverWrites = map[string]bool{"new": true, "note": true}
+
+// open reads the records here.
 func (c *taskCommand) open() error {
-	if err := requireCurrentRecords(c.dir); err != nil {
-		return err
-	}
 	store, err := task.Open(c.dir)
 	if err != nil {
 		return err
@@ -193,12 +223,14 @@ func (c *taskCommand) open() error {
 	for _, p := range store.Problems() {
 		fmt.Fprintf(os.Stderr, "読み込めないタスクがあります: %s: %s\n", p.Path, p.Err)
 	}
-	// Without a server, the waits and handovers it keeps are read from its
-	// state directory when the caller says where that is.
-	store.SetLiveCondition(func(id string) bool {
-		live, err := localWaitConditions(*c.state, false)
-		return err == nil && live[id]
-	})
+	return nil
+}
+
+// identify checks the format of the records and finds who the history names.
+func (c *taskCommand) identify() error {
+	if err := requireCurrentRecords(c.dir); err != nil {
+		return err
+	}
 	// The server names the conversation itself; only an explicit name is
 	// sent. Without a server, the name comes from the caller found here.
 	c.actor = os.Getenv("LACIA_ACTOR")
@@ -337,20 +369,6 @@ func bodyReminder(t task.Task) string {
 	return fmt.Sprintf("お伝えした見立てや案、お尋ねすること、決まったことが変わったときは、%sの`task.md`の「次にすること」と「今回したこと」も直してください。読み取り専用のコピーでは、`lacia task write %s task.md <ファイル>`で保存します。", t.ID, t.ID)
 }
 
-// reviewStatusReminder explains which status to use when waiting on the owner.
-func reviewStatusReminder(t task.Task) string {
-	if t.Routine {
-		return ""
-	}
-	switch t.Status {
-	case task.Review:
-		return fmt.Sprintf("調査や確認の答えを読んでいただくときや、判断、回答、操作をお願いするときは、このままでかまいません。作ったものや変えたものを渡し、完了にしてよいかだけをうかがうときは、`lacia task set %s closing`で「完了確認待ち」にしてください。", t.ID)
-	case task.Closing:
-		return fmt.Sprintf("調査や確認の答えを読んでいただく必要があるときは、`lacia task set %s review`で「確認待ち」にしてください。", t.ID)
-	}
-	return ""
-}
-
 // noticeReminder is the line shown when a piece of work reaches the owner. The
 // rules alone did not prompt every kind of conversation to look back on it.
 func noticeReminder(t task.Task) string {
@@ -406,15 +424,6 @@ func refuseOrWarn(t task.Task, owner task.Owner) error {
 	return nil
 }
 
-// printBodyRules shows how to write task.md, at the moments it is written:
-// what a conversation read when it began is gone once it was compressed.
-func printBodyRules() {
-	root, owner := rulesFor()
-	if text, err := rules.Load(root, "body", owner); err == nil {
-		fmt.Fprintln(os.Stderr, "\n"+text)
-	}
-}
-
 func printRoundTurn(id string, turn task.RoundTurn) {
 	for _, line := range turn.Advice {
 		fmt.Printf("%s: %s\n", id, line)
@@ -425,7 +434,8 @@ func printRoundTurn(id string, turn task.RoundTurn) {
 	if len(turn.Lost) > 0 {
 		fmt.Printf("前の回に、片づいたことを確かめられないまま、本文から消えた行があります。片づいていなければ、「残っていること」か「まだ確かめていないこと」に書き足してください。\n%s\n", strings.Join(turn.Lost, "\n"))
 	}
-	printBodyRules()
+	// What a conversation read when it began is gone once it was compressed.
+	fmt.Println("本文を書く前に、`lacia rules body`を読み直してください。")
 }
 
 // remindToResume prints resumeReminder for the task. It reads the status from

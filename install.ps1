@@ -61,23 +61,39 @@ function Install-Lacia {
                 throw "laciaの導入を止めました: $($file[0]) を取得できませんでした。$($_.Exception.Message)"
             }
         }
-        $want = $null
+        $wanted = @{}
         foreach ($line in Get-Content -LiteralPath $sums) {
             $fields = $line -split '\s+', 2
-            if ($fields.Count -eq 2 -and ($fields[1] -eq $asset -or $fields[1] -eq "*$asset")) {
-                $want = $fields[0].ToLowerInvariant()
+            if ($fields.Count -eq 2) {
+                $wanted[$fields[1].TrimStart('*')] = $fields[0].ToLowerInvariant()
             }
         }
         # Get-FileHash is a script of a module that Windows PowerShell may
         # not load when started from PowerShell 7, as lacia update can be.
-        $stream = [System.IO.File]::OpenRead($binary)
-        try {
-            $got = -join ([System.Security.Cryptography.SHA256]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })
-        } finally {
-            $stream.Dispose()
+        $check = {
+            param([string] $name, [string] $file)
+            $stream = [System.IO.File]::OpenRead($file)
+            try {
+                $got = -join ([System.Security.Cryptography.SHA256]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })
+            } finally {
+                $stream.Dispose()
+            }
+            if (!$wanted.ContainsKey($name) -or $wanted[$name] -ne $got) {
+                throw "laciaの導入を止めました: 取得した${name}が、チェックサムの一覧と合いません。取得の途中で壊れたおそれがあります。もう1度実行してください。"
+            }
         }
-        if (!$want -or $want -ne $got) {
-            throw "laciaの導入を止めました: 取得した${asset}が、チェックサムの一覧と合いません。取得の途中で壊れたおそれがあります。もう1度実行してください。"
+        & $check $asset $binary
+        # The launcher that becomes ~/.local/bin/lacia.exe comes with the
+        # releases that list it; lacia setup finds it beside the binary.
+        $launcher = $asset -replace '^lacia-', 'lacia-launcher-'
+        if ($wanted.ContainsKey($launcher)) {
+            $launcherFile = Join-Path $dir 'lacia-launcher.exe'
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$url/$launcher" -OutFile $launcherFile
+            } catch {
+                throw "laciaの導入を止めました: $url/$launcher を取得できませんでした。$($_.Exception.Message)"
+            }
+            & $check $launcher $launcherFile
         }
         & $binary setup @SetupArguments
         if ($LASTEXITCODE -ne 0) {

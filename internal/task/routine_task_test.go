@@ -20,7 +20,7 @@ func newRoutineStore(t *testing.T) *Store {
 	os.WriteFile(filepath.Join(root, ConfigFile), []byte(`{"format": 2, "areas": ["work", "personal"]}`), 0o644)
 	dir := filepath.Join(root, "areas", "work", "routines", "S1011")
 	os.MkdirAll(filepath.Join(dir, "runs", "2026-11"), 0o755)
-	os.WriteFile(filepath.Join(dir, "routine.md"), []byte("---\nid: S1011\ntitle: \"クラスタ操作コマンドの認証を確かめる\"\ndaily: \"09:00\"\ncheck_scopes: cluster:cluster-a/auth, cluster:cluster-b/auth\n---\n\n## めざすこと\n\n確かめます。\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "routine.md"), []byte("---\nid: S1011\ntitle: \"クラスタ操作コマンドの認証を確かめる\"\nschedule: \"every day 09:00\"\ncheck_scopes: cluster:cluster-a/auth, cluster:cluster-b/auth\n---\n\n## めざすこと\n\n確かめます。\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "runs", "2026-11", "runs.jsonl"), []byte("{}\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "procedure.md"), []byte("# 手順\n"), 0o644)
 	s, err := Open(root)

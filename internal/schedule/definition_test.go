@@ -34,7 +34,7 @@ func records(t *testing.T, config string, files map[string]string) string {
 const (
 	workRecords = `{"format":2,"areas":["work"]}`
 	s0002Local  = "areas/system/routines/S0002/routine.local.md"
-	ownS0002    = "---\nid: S0002\ntitle: 自分の点検\ndaily: 11:00\n---\n\n自分の手順で点検します。\n"
+	ownS0002    = "---\nid: S0002\ntitle: 自分の点検\nschedule: every day 11:00\n---\n\n自分の手順で点検します。\n"
 )
 
 func onlyJob(t *testing.T, root string) Job {
@@ -50,15 +50,12 @@ func TestBuiltinDefinitions(t *testing.T) {
 	// A release build also comes with the check for updates.
 	builtin.Release = "v0.1.0"
 	t.Cleanup(func() { builtin.Release = "" })
-	if ids := builtin.IDs(); !slices.Contains(ids, update.RoutineID) || !slices.Contains(ids, "S0005") || len(ids) != 4 {
+	if ids := builtin.IDs(); !slices.Contains(ids, update.RoutineID) || !slices.Contains(ids, "S0005") || !slices.Contains(ids, builtin.GitHubWatchID) || len(ids) != 5 {
 		t.Fatalf("routines = %v", ids)
 	}
 	for _, id := range builtin.IDs() {
 		if !task.SystemRoutineID(id) {
 			t.Errorf("%s is outside S0001 to S0999", id)
-		}
-		for _, warning := range task.LintDocument("schedule", builtin.Text(id)) {
-			t.Errorf("%s: %s", id, warning)
 		}
 		for _, keepsTasks := range []bool{true, false} {
 			cfg := task.Config{Tasks: &keepsTasks}
@@ -103,7 +100,7 @@ func TestBuiltinOwnerNameLeavesLocalTextIntact(t *testing.T) {
 func TestLocalLaysOnBuiltin(t *testing.T) {
 	root := records(t, workRecords, map[string]string{s0002Local: "---\nid: S0002\nlegacy_name: S1016\nto: local-codex\nx_note: 控え\n---\n\n- 別の記録は、読み取りで止めます。\n"})
 	job := onlyJob(t, root)
-	if job.Err != "" || !job.Enabled || job.Daily != "10:00" || !job.Side || job.To != "local-codex" || job.LegacyName != "S1016" || job.Area != task.SystemArea || filepath.ToSlash(job.Path) != s0002Local {
+	if job.Err != "" || !job.Enabled || job.Schedule != "every day 10:00" || !job.Side || job.To != "local-codex" || job.LegacyName != "S1016" || job.Area != task.SystemArea || filepath.ToSlash(job.Path) != s0002Local {
 		t.Errorf("job = %+v", job)
 	}
 	base := strings.TrimSpace(builtinDoc("S0002", task.Config{}).Body)
@@ -112,14 +109,14 @@ func TestLocalLaysOnBuiltin(t *testing.T) {
 	}
 	definition, _ := Define(root, "s1016", task.JST)
 	text := definition.Text("abc", time.Date(2026, 11, 29, 12, 0, 0, 0, task.JST))
-	for _, want := range []string{"本体（コミットabc）に、" + s0002Local + "を重ねています", "daily: 10:00            本体", "to: local-codex         記録", "次の実行　2026-11-30 10:00　　前の実行　ありません", "会話へ渡す本文（記録で足した分）\n\n## この記録で足すこと"} {
+	for _, want := range []string{"本体（コミットabc）に、" + s0002Local + "を重ねています", "schedule: every day 10:00本体", "to: local-codex         記録", "次の実行　2026-11-30 10:00　　前の実行　ありません", "会話へ渡す本文（記録で足した分）\n\n## この記録で足すこと"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}
 	}
 	// Nothing but the ID leaves the definition as it comes.
 	root = records(t, workRecords, map[string]string{s0002Local: "---\nid: S0002\n---\n"})
-	if job := onlyJob(t, root); job.Err != "" || job.Prompt != base || job.Daily != "10:00" || !job.Enabled {
+	if job := onlyJob(t, root); job.Err != "" || job.Prompt != base || job.Schedule != "every day 10:00" || !job.Enabled {
 		t.Errorf("job = %+v", job)
 	}
 }
@@ -127,12 +124,12 @@ func TestLocalLaysOnBuiltin(t *testing.T) {
 // The timings are replaced as a whole.
 func TestLocalTimings(t *testing.T) {
 	const local = "areas/system/routines/S0003/routine.local.md"
-	root := records(t, workRecords, map[string]string{local: "---\nid: S0003\ndaily: 09:00\n---\n"})
-	if job := onlyJob(t, root); job.Err != "" || job.Daily != "09:00" || job.WeekdayMask != 0 {
+	root := records(t, workRecords, map[string]string{local: "---\nid: S0003\nschedule: every day 09:00\n---\n"})
+	if job := onlyJob(t, root); job.Err != "" || job.Schedule != "every day 09:00" {
 		t.Errorf("job = %+v", job)
 	}
 	root = records(t, workRecords, map[string]string{local: "---\nid: S0003\nenabled: false\n---\n"})
-	if job := onlyJob(t, root); job.Err != "" || job.Enabled || job.Daily != "08:00" || job.WeekdayMask != 1<<time.Saturday {
+	if job := onlyJob(t, root); job.Err != "" || job.Enabled || job.Schedule != "every sat 08:00" {
 		t.Errorf("job = %+v", job)
 	}
 }
@@ -142,7 +139,7 @@ func TestLocalRefuses(t *testing.T) {
 		"---\nid: S0002\noutput: none\n---\n":  "outputは、routine.local.mdでは変えられません",
 		"---\nid: S0002\ntitle: 題名\n---\n":     "titleは、routine.local.mdでは変えられません",
 		"---\nid: S0003\n---\n":                "ディレクトリー名",
-		"---\nid: S0002\nweekdays: Mon\n---\n": "everyかdaily",
+		"---\nid: S0002\nweekdays: Mon\n---\n": "時刻",
 		"書式がありません。\n":                          "---",
 	} {
 		root := records(t, workRecords, map[string]string{s0002Local: local})
@@ -156,7 +153,7 @@ func TestLocalRefuses(t *testing.T) {
 		t.Errorf("job = %+v", job)
 	}
 	// So does a routine of the owner's in the system's area.
-	root = records(t, workRecords, map[string]string{"areas/system/routines/S1001/routine.md": "---\nid: S1001\ndaily: 10:00\n---\n\n本文です。\n"})
+	root = records(t, workRecords, map[string]string{"areas/system/routines/S1001/routine.md": "---\nid: S1001\nschedule: every day 10:00\n---\n\n本文です。\n"})
 	if job := onlyJob(t, root); job.Enabled || !strings.Contains(job.Err, "付属の定期タスク") {
 		t.Errorf("job = %+v", job)
 	}
@@ -166,8 +163,8 @@ func TestLocalRefuses(t *testing.T) {
 // places the earlier versions put it.
 func TestOwnDefinitionRunsAlone(t *testing.T) {
 	for _, dir := range []string{"areas/system/routines/S0002/", "areas/work/routines/S0002/"} {
-		root := records(t, workRecords, map[string]string{dir + "routine.md": ownS0002, dir + "routine.local.md": "---\nid: S0002\ndaily: 12:00\n---\n\n足します。\n"})
-		if job := onlyJob(t, root); job.Err != "" || job.Daily != "11:00" || job.Prompt != "自分の手順で点検します。" || job.Title != "自分の点検" || job.Side {
+		root := records(t, workRecords, map[string]string{dir + "routine.md": ownS0002, dir + "routine.local.md": "---\nid: S0002\nschedule: every day 12:00\n---\n\n足します。\n"})
+		if job := onlyJob(t, root); job.Err != "" || job.Schedule != "every day 11:00" || job.Prompt != "自分の手順で点検します。" || job.Title != "自分の点検" || job.Side {
 			t.Errorf("job = %+v", job)
 		}
 		if definition, _ := Define(root, "S0002", task.JST); definition.Layered() || !strings.Contains(definition.Text("", time.Now()), "使っていない本体の定義") {
@@ -205,7 +202,7 @@ func TestSystemAreaComesFirst(t *testing.T) {
 		"areas/system/routines/S0002/runs/2026-11/reviews.jsonl": `{"type":"suppressed","routine_id":"S1016","at":"2026-11-27T10:00:00+09:00","run_id":"old"}` + "\n",
 		"areas/work/routines/S0002/routine.md":                   ownS0002,
 	})
-	if job := onlyJob(t, root); job.Err != "" || job.Daily != "10:00" {
+	if job := onlyJob(t, root); job.Err != "" || job.Schedule != "every day 10:00" {
 		t.Errorf("job = %+v", job)
 	}
 	if dir, err := task.RoutineDir(root, "S0002"); err != nil || dir != filepath.Join(root, "areas", "system", "routines", "S0002") {
@@ -220,7 +217,7 @@ func TestNotes(t *testing.T) {
 	root := records(t, `{"format":2,"areas":["work","system"]}`, map[string]string{
 		"areas/system/routines/S0002/routine.md":           ownS0002,
 		"areas/work/routines/S0002/routine.md":             ownS0002,
-		"areas/work/routines/S0003/routine.md":             "---\nid: S0003\ndaily: 08:00\n---\n\n振り返ります。\n",
+		"areas/work/routines/S0003/routine.md":             "---\nid: S0003\nschedule: every day 08:00\n---\n\n振り返ります。\n",
 		"areas/work/tasks/2026-11/T1001-sample/task.md":    "",
 		"areas/system/tasks/2026-11/T1002-sample/notes.md": "",
 	})
@@ -237,12 +234,33 @@ func TestNotes(t *testing.T) {
 	}
 }
 
+// The watch on GitHub is neither offered nor run until the owner chooses it,
+// and then runs from the definition lacia has.
+func TestGitHubWatchIsChosen(t *testing.T) {
+	root := records(t, workRecords, map[string]string{})
+	if slices.Contains(builtin.IDsForRecords(root), builtin.GitHubWatchID) || len(Load(root)) != 0 {
+		t.Fatal("offered before it was chosen")
+	}
+	root = records(t, workRecords, map[string]string{"areas/system/routines/S0006/routine.local.md": "---\nid: S0006\n---\n"})
+	if !slices.Contains(builtin.IDsForRecords(root), builtin.GitHubWatchID) {
+		t.Error("not listed once chosen")
+	}
+	if job := onlyJob(t, root); job.Err != "" || !job.CheckResult || job.Output != "matters" || !strings.Contains(job.Prompt, "review-requested:@me") {
+		t.Errorf("job = %+v", job)
+	}
+	for _, note := range Notes(root) {
+		if note.ID == builtin.GitHubWatchID {
+			t.Errorf("note = %+v", note)
+		}
+	}
+}
+
 // The work lacia has belongs to a routine that comes with lacia. The records
 // can move its time and send it to a device, not run it under a profile.
 func TestBuiltinExecution(t *testing.T) {
 	const local = "areas/system/routines/S0004/routine.local.md"
-	job := onlyJob(t, records(t, workRecords, map[string]string{local: "---\nid: S0004\ndaily: 09:30\n---\n"}))
-	if job.Err != "" || !job.Builtin || !job.Enabled || job.Daily != "09:30" || job.Output != "matters" {
+	job := onlyJob(t, records(t, workRecords, map[string]string{local: "---\nid: S0004\nschedule: every day 09:30\n---\n"}))
+	if job.Err != "" || !job.Builtin || !job.Enabled || job.Schedule != "every day 09:30" || job.Output != "matters" {
 		t.Errorf("job = %+v", job)
 	}
 	if job := onlyJob(t, records(t, workRecords, map[string]string{local: "---\nid: S0004\nto: local\n---\n"})); job.Err != "" || !job.Builtin || job.To != "local" {
@@ -252,7 +270,7 @@ func TestBuiltinExecution(t *testing.T) {
 		t.Errorf("run under a profile: %+v", job)
 	}
 	own := Job{ID: "S1001"}
-	if err := parse("---\nid: S1001\ndaily: 09:00\nconversation: side\nexecution: builtin\n---\n\n確かめます。\n", &own); err == nil || own.Builtin {
+	if err := parse("---\nid: S1001\nschedule: every day 09:00\nconversation: side\nexecution: builtin\n---\n\n確かめます。\n", &own); err == nil || own.Builtin {
 		t.Errorf("a routine of the records runs the server's work: %v", err)
 	}
 }

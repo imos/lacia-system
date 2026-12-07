@@ -76,7 +76,7 @@ func TestOpeningAppearsOnTaskPageAndChat(t *testing.T) {
 	q.Work(ctx, false, func(ctx context.Context, _ string) (string, string, error) {
 		agentcli.Interim(ctx)("T1002を完了にする作業を任せます。")
 		for _, path := range []string{"/tasks/T1002", "/chat/feed"} {
-			if _, body, _ := get(t, h, path); !strings.Contains(body, "取りかかること") || !strings.Contains(body, "T1002を完了にする作業を任せます。") {
+			if _, body, _ := get(t, h, path); !strings.Contains(body, "取りかかること") || !strings.Contains(body, `<a href="/tasks/T1002">T1002</a>を完了にする作業を任せます。`) {
 				t.Errorf("%s lacks the opening while running: %s", path, body)
 			}
 		}

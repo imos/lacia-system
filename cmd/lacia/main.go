@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	"github.com/imos/lacia-system/internal/home"
 	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
-	"github.com/imos/lacia-system/internal/todo"
 )
 
 func commandFlags(name string) *flag.FlagSet {
@@ -30,8 +30,8 @@ func commandFlags(name string) *flag.FlagSet {
 
 func main() {
 	builtin.Release = release
+	markLaunched()
 	noticeRulesChange(os.Args[1:], os.Stderr)
-	noticeOldPlaces(os.Args[1:], os.Stderr, isTerminal(os.Stderr))
 	if err := run(os.Args[1:]); err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(os.Stderr, "lacia: "+err.Error())
@@ -44,6 +44,11 @@ func run(args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Print(helpText())
 		return nil
+	}
+	if wd, err := os.Getwd(); err == nil {
+		if err := home.MirrorRefusal(os.Getenv, wd, args); err != nil {
+			return err
+		}
 	}
 	// The name the texts call the owner by. A command that is given its
 	// repository another way (serve --root) sets it again.
@@ -80,9 +85,12 @@ func findRoot(explicit string) (string, error) {
 		return "", err
 	}
 	if root != "" {
+		if !pathExists(root) {
+			return "", movedRecords("端末の設定（"+home.Settings(os.Getenv).Path()+"）", root)
+		}
 		return filepath.Abs(root)
 	}
-	return "", fmt.Errorf("記録のリポジトリーが見つかりません。記録の中で実行するか、--rootかLACIA_TASKSで指定してください。端末の設定（%s）に「root = 記録の場所」と書くと、記録の外でも使えます", home.Settings(os.Getenv).New)
+	return "", fmt.Errorf("記録のリポジトリーが見つかりません。記録の中で実行するか、--rootかLACIA_TASKSで指定してください。端末の設定（%s）に「root = 記録の場所」と書くと、記録の外でも使えます", home.Settings(os.Getenv).Tools)
 }
 
 func enclosingRecords(dir string) (string, bool) {
@@ -103,51 +111,51 @@ func enclosingRecords(dir string) (string, bool) {
 	}
 }
 
-// machineRoot is the root of the common settings in the file of the
-// machine, or "" when it has none. A profile's own root is for its server.
+// machineRoot is the root in the file of the machine, or "" when it has
+// none: the root of the profile chosen as a server would choose it
+// (LACIA_PROFILE, or default), over the root of the common part.
 func machineRoot() (string, error) {
+	return machineSetting("root")
+}
+
+// machineSetting reads one setting from the file of the machine, with the
+// lines of the chosen profile over the common ones. A path written with ~/
+// is made whole. It is "" when the file or the setting is missing.
+func machineSetting(name string) (string, error) {
 	path := home.Settings(os.Getenv).Path()
 	if !fileExists(path) {
 		return "", nil
 	}
-	o := serveOptions()
-	if _, err := (configSource{path: path, only: "root"}).apply(o.fs); err != nil || *o.str("root") == "" {
+	profile, _, err := chosenProfile(path, "")
+	if err != nil {
 		return "", err
 	}
-	return resolvePath("", *o.str("root")), nil
+	o := serveOptions()
+	if _, err := (configSource{path: path, profile: profile, only: name}).apply(o.fs); err != nil || o.value(name) == "" {
+		return "", err
+	}
+	return resolvePath("", o.value(name)), nil
 }
 
 // requireCurrentRecords stops a command before it reads or writes records of
 // an older layout.
+// commandText joins the arguments into one text. With no arguments, or with
+// "-", it reads standard input instead.
+func commandText(args []string) (string, error) {
+	text := strings.Join(args, " ")
+	if text != "" && text != "-" {
+		return text, nil
+	}
+	data, err := io.ReadAll(os.Stdin)
+	return string(data), err
+}
+
 func requireCurrentRecords(root string) error {
 	cfg, err := task.LoadConfig(root)
 	if err != nil {
 		return err
 	}
 	return cfg.RequireCurrentFormat()
-}
-
-// runTodo regenerates TODO.md. The server does this before every save; the
-// command is for a repository no server is running on.
-func runTodo(args []string) error {
-	fs := commandFlags("todo")
-	root := fs.String("root", "", "記録のリポジトリー")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	dir, err := findRoot(*root)
-	if err != nil {
-		return err
-	}
-	if err := requireCurrentRecords(dir); err != nil {
-		return err
-	}
-	store, err := task.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	return todo.Write(store, time.Now())
 }
 
 // runSchedules lists the scheduled jobs and reports definitions that
@@ -165,11 +173,25 @@ func runSchedules(args []string) error {
 	if fs.NArg() > 0 {
 		return showSchedule(dir, fs.Arg(0), *root == "")
 	}
-	broken := 0
+	broken, nightOff := 0, ""
 	jobs := schedule.Load(dir)
 	if cfg, err := loadServeConfig([]string{"--root", dir}); err == nil {
 		records, _ := task.LoadConfig(dir)
 		if def, err := nightDefinition(cfg, records.Location()); err == nil {
+			if nightOff = nightStopped(cfg, def); nightOff != "" {
+				nightOff = "この端末の設定から読むと、" + nightOff
+			}
+			// The settings of this machine are not those of the server
+			// that runs the night, when another one keeps these records.
+			if server := apiForRoot(dir); *root == "" && server != "" {
+				var got struct {
+					Enabled  *bool
+					Schedule string
+				}
+				if server.readTask("/api/routines/"+task.NightRoutineID+"/definition", &got) == nil && got.Enabled != nil {
+					def.Enabled, def.Schedule, def.Err, nightOff = *got.Enabled, got.Schedule, "", ""
+				}
+			}
 			jobs = append([]schedule.Job{def.Job}, jobs...)
 		}
 	}
@@ -188,10 +210,15 @@ func runSchedules(args []string) error {
 		case job.Err != "":
 			broken++
 			fmt.Printf("%-28s定義に問題があります: %s\n", job.Name, job.Err)
+		case !job.Enabled && job.ID == task.NightRoutineID && nightOff != "":
+			fmt.Printf("%-28s止めてあります。%s\n", job.Name, nightOff)
 		case !job.Enabled:
 			fmt.Printf("%-28s止めてあります\n", job.Name)
 		default:
 			fmt.Printf("%-28s %s（%s）%s\n", job.Name, job.When(), lane, job.Title)
+			if plan := job.Plan(time.Now()); plan != "" {
+				fmt.Println("  " + strings.ReplaceAll(plan, "\n", "\n  "))
+			}
 		}
 	}
 	for _, note := range schedule.Notes(dir) {

@@ -225,41 +225,27 @@ func testCalendarUpdateGoogle(t *testing.T, account string, wrongOwner, noEvents
 
 func TestCalendarClientUpdateWithWebOwner(t *testing.T) {
 	account := calendar.Scope[0].Account
-	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "HEAD" || r.URL.Path != "/chat" {
-			t.Error("unexpected owner check")
-		}
-		if r.Header.Get("Cookie") != "session=owner" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer proxy.Close()
+	const site = "https://lacia.example.test"
 	store, _ := setup(t)
 	creds := credentials(t)
 	fake := testCalendarUpdateGoogle(t, account, false, false, false)
-	srv := &Server{Store: store, Site: proxy.URL, ListenAddr: "127.0.0.1:18300", WebOwnerAuth: true,
-		Calendars: &Calendars{Store: creds, Site: proxy.URL, Client: &gcal.Client{Endpoints: gcal.Endpoints{
-			Auth: fake.URL + "/auth", Token: fake.URL + "/token", API: fake.URL + "/api"}}}}
-	h, err := srv.Handler()
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.ownerWebGate.client.Transport = proxy.Client().Transport
-	webConfig := `{"web":{"client_id":"new-id","client_secret":"new-secret","redirect_uris":["` + proxy.URL + `/oauth/google/callback"]}}`
+	h, sign := albSiteServer(t, &Server{Store: store, ListenAddr: "127.0.0.1:18300",
+		Calendars: &Calendars{Store: creds, Site: site, Client: &gcal.Client{Endpoints: gcal.Endpoints{
+			Auth: fake.URL + "/auth", Token: fake.URL + "/token", API: fake.URL + "/api"}}}})
+	owner := sign("owner@example.test")
+	webConfig := `{"web":{"client_id":"new-id","client_secret":"new-secret","redirect_uris":["` + site + `/oauth/google/callback"]}}`
 	for _, tc := range []struct {
-		name, cookie, fixture string
-		status                int
+		name, assertion, fixture string
+		status                   int
 	}{
-		{"signed in", "session=owner", webConfig, http.StatusSeeOther},
-		{"signed out", "", webConfig, http.StatusForbidden},
-		{"redirect mismatch", "session=owner", strings.Replace(webConfig, "/oauth/google/callback", "/elsewhere", 1), http.StatusBadRequest},
-		{"desktop client", "session=owner", desktopUpdateFixture, http.StatusBadRequest},
+		{"signed in", owner, webConfig, http.StatusSeeOther},
+		{"someone else", sign("guest@example.test"), webConfig, http.StatusForbidden},
+		{"redirect mismatch", owner, strings.Replace(webConfig, "/oauth/google/callback", "/elsewhere", 1), http.StatusBadRequest},
+		{"desktop client", owner, desktopUpdateFixture, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := calendarUpdateTestRequest(t, proxy.URL, account, "replace", tc.fixture)
-			r.Header.Set("Cookie", tc.cookie)
+			r := calendarUpdateTestRequest(t, site, account, "replace", tc.fixture)
+			r.Header.Set(albOIDCData, tc.assertion)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, r)
 			if rec.Code != tc.status {
@@ -268,11 +254,11 @@ func TestCalendarClientUpdateWithWebOwner(t *testing.T) {
 			if tc.status == http.StatusSeeOther {
 				to, _ := url.Parse(rec.Header().Get("Location"))
 				q := to.Query()
-				if q.Get("redirect_uri") != proxy.URL+"/oauth/google/callback" || q.Get("state") == "" {
+				if q.Get("redirect_uri") != site+"/oauth/google/callback" || q.Get("state") == "" {
 					t.Fatal("signed-in request did not begin authorization")
 				}
-				r := httptest.NewRequest("GET", proxy.URL+"/oauth/google/callback?code=new-code&state="+q.Get("state"), nil)
-				r.Header.Set("Cookie", tc.cookie)
+				r := httptest.NewRequest("GET", site+"/oauth/google/callback?code=new-code&state="+q.Get("state"), nil)
+				r.Header.Set(albOIDCData, tc.assertion)
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, r)
 				if cred, ok := creds.Get(account); rec.Code != http.StatusSeeOther || !ok || !cred.UpdatedClient {

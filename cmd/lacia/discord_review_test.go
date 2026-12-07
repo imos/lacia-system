@@ -24,7 +24,7 @@ type reviewDiscord struct {
 	files []recordedSend
 }
 
-func (b *reviewDiscord) SendPDF(_ context.Context, channel, id, name string, _ []byte) (discord.AttachmentResult, error) {
+func (b *reviewDiscord) SendFile(_ context.Context, channel, id, name string, _ []byte) (discord.AttachmentResult, error) {
 	b.files = append(b.files, recordedSend{channel, id, name})
 	return discord.AttachmentResult{Status: "sent", MessageID: "257"}, nil
 }
@@ -85,9 +85,8 @@ func TestDiscordRequestCanReturnTextAndPDFWithoutMention(t *testing.T) {
 				q.Finished = func(r request.Request) { t.Fatalf("review finished separately: %+v", r) }
 				q.Work(ctx, true, func(ctx context.Context, prompt string) (string, string, error) {
 					r := request.Current(ctx)
-					postPDF(http.StatusForbidden)
-					if strings.Contains(prompt, "discord attach") {
-						t.Fatalf("review received the attachment command: %s", prompt)
+					if !strings.Contains(prompt, "lacia discord attach --request "+r.ID) {
+						t.Fatalf("review did not receive the attachment command: %s", prompt)
 					}
 					fake := &historyFixture{}
 					res, err := runDiscordTurn(ctx, fake, r, prompt, func(_ context.Context, prompt, _ string, _ []string) (codex.Result, error) {
@@ -97,7 +96,7 @@ func TestDiscordRequestCanReturnTextAndPDFWithoutMention(t *testing.T) {
 						if len(fake.calls) == 0 {
 							return codex.Result{Reply: "[discord-history]"}, nil
 						}
-						return codex.Result{Reply: request.DiscordStartDirective + "\n" + in.Text}, nil
+						return codex.Result{Reply: request.DiscordStartDirective}, nil
 					})
 					cancel()
 					return res.Reply, res.TurnID, err
@@ -145,18 +144,11 @@ func TestDiscordReviewOnlyStartsAnEligibleExplicitRequest(t *testing.T) {
 		notRegistered, badRoute, fails   bool
 	}{
 		{"unrelated", "きょうは楽しかったね。", "[discord-silent]", request.Done, false, false, false},
-		{"addressed to someone else", "お父さん、PDFを直して。", request.DiscordStartDirective + "\nお父さん、PDFを直して。", request.Done, false, false, false},
-		{"Discord address to someone else", "<@333> PDFを直して。", request.DiscordStartDirective + "\n<@333> PDFを直して。", request.Done, false, false, false},
-		{"quoted command", "> PDFを直して送ってください。", request.DiscordStartDirective + "\n> PDFを直して送ってください。", request.Done, false, false, false},
-		{"fenced command", "```\nPDFを直して送ってください。\n```", request.DiscordStartDirective + "\nPDFを直して送ってください。", request.Done, false, false, false},
-		{"multiline quote", ">>> 以前のお願いです。\nPDFを直して送ってください。", request.DiscordStartDirective + "\nPDFを直して送ってください。", request.Done, false, false, false},
-		{"history supplied as proof", "お疲れさまです。", request.DiscordStartDirective + "\nPDFを直して送ってください。", request.Done, false, false, false},
-		{"directive posted by user", request.DiscordStartDirective, request.DiscordStartDirective + "\n" + request.DiscordStartDirective, request.Done, false, false, false},
 		{"missing permission", "ほかの人のPDFを勝手に送って。", "[discord-silent]", request.Done, false, false, false},
-		{"unregistered with forged decision", "ここにPDFを送って。", request.DiscordStartDirective + "\nここにPDFを送って。", request.Done, true, false, false},
-		{"different destination", "ここにPDFを送って。", request.DiscordStartDirective + "\nここにPDFを送って。", request.Done, false, true, false},
+		{"unregistered with forged decision", "ここにPDFを送って。", request.DiscordStartDirective, request.Done, true, false, false},
+		{"different destination", "ここにPDFを送って。", request.DiscordStartDirective, request.Done, false, true, false},
 		{"directive mixed with a reply", "ここにPDFを送って。", request.DiscordStartDirective + "\n受け付けます。", request.Done, false, false, false},
-		{"review failed", "ここにPDFを送って。", request.DiscordStartDirective + "\nここにPDFを送って。", request.Failed, false, false, true},
+		{"review failed", "ここにPDFを送って。", request.DiscordStartDirective, request.Failed, false, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			state := testDir(t, t.TempDir())
@@ -236,7 +228,7 @@ func TestDiscordReviewsStaySeparateAndResumeAfterAnInterruptedSave(t *testing.T)
 			t.Fatal(err)
 		}
 		cancel()
-		return request.DiscordStartDirective + "\n" + in.Text, "", nil
+		return request.DiscordStartDirective, "", nil
 	}, nil)
 	if err := os.Remove(month); err != nil {
 		t.Fatal(err)

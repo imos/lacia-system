@@ -103,7 +103,7 @@ func (u *updateServer) check(due string) schedule.Run {
 			job = loaded
 		}
 	}
-	if job.Err != "" || !job.Enabled || !job.Builtin || job.Daily != "17:00" || !job.Side {
+	if job.Err != "" || !job.Enabled || !job.Builtin || job.Schedule != "every day 17:00" || !job.Side {
 		u.t.Fatalf("job = %+v", job)
 	}
 	job.Slot = slot
@@ -169,13 +169,10 @@ func TestUpdateCheckTellsOnlyWhenTheOwnerHasSomethingToDecide(t *testing.T) {
 		t.Fatalf("no newer release: %+v, %+v", run, u.pending())
 	}
 	u.releases = append(u.releases, release0("v0.1.4", false))
-	if run := u.check("2026-12-15 17:00"); run.Outcome != schedule.RunNothing || !strings.Contains(run.Summary, "まだお知らせしません") || len(u.pending()) != 0 {
-		t.Fatalf("before 13 days: %+v, %+v", run, u.pending())
-	}
-	run := u.check("2026-12-16 17:00")
-	if run.Outcome != schedule.RunDone || len(run.Matters) != 1 || run.Matters[0].Key != "update" || run.Matters[0].Revision != "period:2026-12-15" ||
+	run := u.check("2026-12-11 17:00")
+	if run.Outcome != schedule.RunDone || len(run.Matters) != 1 || run.Matters[0].Key != "update" || run.Matters[0].Revision != "v0.1.4" ||
 		!strings.Contains(run.Matters[0].Summary, "v0.1.4が出ています（いまはv0.1.3）") {
-		t.Fatalf("after 13 days: %+v", run)
+		t.Fatalf("a newer release: %+v", run)
 	}
 	if got := u.pending(); len(got) != 1 || len(got[0].Matters) != 1 {
 		t.Fatalf("receipts = %+v", got)
@@ -188,7 +185,7 @@ func TestUpdateCheckTellsOnlyWhenTheOwnerHasSomethingToDecide(t *testing.T) {
 	// A release marked for security renews it.
 	u.releases = append(u.releases, release0("v0.1.5", true))
 	run = u.check("2026-12-18 17:00")
-	if got := u.pending(); len(got) != 2 || run.Matters[0].Revision != "security:v0.1.5 period:2026-12-15" || !strings.Contains(got[1].Matters[0].Summary, "セキュリティ上大きな変化") {
+	if got := u.pending(); len(got) != 2 || run.Matters[0].Revision != "v0.1.5 security:v0.1.5" || !strings.Contains(got[1].Matters[0].Summary, "セキュリティ上大きな変化") {
 		t.Fatalf("a release marked for security: %+v, %+v", run, got)
 	}
 	// After the update, nothing is told, and what was told no longer waits
@@ -196,16 +193,6 @@ func TestUpdateCheckTellsOnlyWhenTheOwnerHasSomethingToDecide(t *testing.T) {
 	release, u.installed = "v0.1.5", time.Date(2026, 12, 18, 18, 0, 0, 0, task.JST)
 	if run := u.check("2026-12-19 17:00"); run.Outcome != schedule.RunNothing || len(run.Matters) != 0 || strings.Join(run.Resolved, " ") != "check update" || len(u.pending()) != 0 {
 		t.Fatalf("after the update: %+v, %+v", run, u.pending())
-	}
-}
-
-func TestUpdateCheckTellsAMarkedReleaseBeforeThirteenDays(t *testing.T) {
-	u := newUpdateServer(t, "v0.1.3")
-	u.installed = time.Date(2026, 12, 16, 9, 0, 0, 0, task.JST)
-	u.releases = []update.Release{release0("v0.1.3", false), release0("v0.1.4", true)}
-	run := u.check("2026-12-16 17:00")
-	if len(run.Matters) != 1 || run.Matters[0].Revision != "security:v0.1.4" || len(u.pending()) != 1 {
-		t.Fatalf("run = %+v, receipts = %+v", run, u.pending())
 	}
 }
 
@@ -275,7 +262,7 @@ func TestUpdateCheckAsksThroughTheRoutineTask(t *testing.T) {
 		t.Fatalf("items = %+v", got)
 	}
 	// The owner puts it off: the same notice does not come back, the one of
-	// the next two weeks does.
+	// the next release does.
 	routineTask, _ := u.store.Get(update.RoutineID)
 	detail, err := u.store.Detail(routineTask)
 	if err != nil || len(detail.RoutineMatters) != 1 {
@@ -286,17 +273,14 @@ func TestUpdateCheckAsksThroughTheRoutineTask(t *testing.T) {
 	}
 	u.check("2026-12-18 17:00")
 	if got := asks(); len(got) != 0 {
-		t.Fatalf("asked again within the two weeks: %+v", got)
+		t.Fatalf("asked again of the same release: %+v", got)
 	}
-	u.check("2026-12-29 17:00")
-	if got := asks(); len(got) != 0 {
-		t.Fatalf("asked again a day before the two weeks: %+v", got)
-	}
+	u.releases = append(u.releases, release0("v0.1.6", false))
 	u.check("2026-12-30 17:00")
-	if got := asks(); len(got) != 1 {
-		t.Fatalf("not asked again two weeks later: %+v", got)
+	if got := asks(); len(got) != 1 || !strings.Contains(got[0].Text, "v0.1.6が出ています") {
+		t.Fatalf("not asked of the next release: %+v", got)
 	}
-	release, u.installed = "v0.1.5", time.Date(2026, 12, 30, 18, 0, 0, 0, task.JST)
+	release, u.installed = "v0.1.6", time.Date(2026, 12, 30, 18, 0, 0, 0, task.JST)
 	u.check("2026-12-31 17:00")
 	if got := asks(); len(got) != 0 {
 		t.Fatalf("asked after the update: %+v", got)
@@ -308,7 +292,7 @@ func TestUpdateCheckAsksThroughTheRoutineTask(t *testing.T) {
 func TestUpdateCheckIsForReleaseBuildsOnly(t *testing.T) {
 	u := newUpdateServer(t, "")
 	u.releases = []update.Release{release0("v0.1.4", true)}
-	if run := u.check("2026-12-16 17:00"); run.Outcome != schedule.RunNothing || !strings.Contains(run.Summary, "比べるクローンもない") || len(u.pending()) != 0 {
+	if run := u.check("2026-12-16 17:00"); run.Outcome != schedule.RunNothing || !strings.Contains(run.Summary, "リリースではないビルドなので") || len(u.pending()) != 0 {
 		t.Fatalf("run = %+v", run)
 	}
 	offered := func() string { return fmt.Sprint(builtin.IDs()) }
@@ -379,63 +363,5 @@ func TestUpdateCheckLooksBackAtAnUpdate(t *testing.T) {
 	out.Reset()
 	if err := explainUpdate(context.Background(), &out, ""); err != nil || !strings.Contains(out.String(), "記録の直し　　　　v0.1.4にあります。更新のあとに、わたしが記録のリポジトリーで行います") || !strings.Contains(out.String(), "## 記録の直しの進め方") {
 		t.Errorf("before the update: %v\n%s", err, out.String())
-	}
-}
-
-// commitTo commits a file to the repository and returns the commit.
-func commitTo(t *testing.T, env []string, dir, name, text string) string {
-	t.Helper()
-	writeFile(t, filepath.Join(dir, name), text)
-	gitOut(t, env, dir, "add", name)
-	gitOut(t, env, dir, "commit", "--quiet", "-m", name)
-	return gitOut(t, env, dir, "rev-parse", "HEAD")
-}
-
-// A build from a clone is compared with the branch its clone follows and
-// with the releases, whose notes tell whether the build has them. The fetch
-// leaves the work tree and the branch as they were.
-func TestUpdateCheckComparesABuildFromAClone(t *testing.T) {
-	u := newUpdateServer(t, "")
-	env := append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid", "GIT_CONFIG_GLOBAL="+os.DevNull)
-	upstream := t.TempDir()
-	gitOut(t, env, upstream, "init", "--quiet", "-b", "main")
-	first := commitTo(t, env, upstream, "docs/releases/v0.1.3.md", "v0.1.3")
-	src := filepath.Join(os.Getenv("LACIA_HOME"), "src")
-	gitOut(t, env, "", "clone", "--quiet", upstream, src)
-	commitTo(t, env, upstream, "a.go", "package a")
-	commitTo(t, env, upstream, "docs/releases/v0.1.4.md", "v0.1.4")
-	old := buildCommit
-	t.Cleanup(func() { buildCommit = old })
-	buildCommit = func() string { return first }
-	u.installed = time.Date(2026, 12, 2, 17, 30, 0, 0, task.JST)
-	u.releases = []update.Release{release0("v0.1.3", false), release0("v0.1.4", false)}
-
-	if run := u.check("2026-12-10 17:00"); run.Outcome != schedule.RunNothing || !strings.Contains(run.Summary, "コミットが2件と、リリースv0.1.4があります。前回の更新から13日たっていない") {
-		t.Fatalf("before 13 days: %+v", run)
-	}
-	run := u.check("2026-12-16 17:00")
-	if run.Outcome != schedule.RunDone || len(run.Matters) != 1 || run.Matters[0].Key != "upstream" || run.Matters[0].Revision != "period:2026-12-15" ||
-		!strings.Contains(run.Matters[0].Summary, "開発版なので、入れ替えはしません。") || !strings.Contains(run.Matters[0].Summary, "取り込み元（origin/main）のコミットが2件と、リリースv0.1.4です") {
-		t.Fatalf("after 13 days: %+v", run)
-	}
-	if head, status := gitOut(t, env, src, "rev-parse", "HEAD"), gitOut(t, env, src, "status", "--porcelain"); head != first || status != "" {
-		t.Errorf("the fetch moved the clone: %s %q", head, status)
-	}
-	var out strings.Builder
-	if err := explainUpdate(context.Background(), &out, ""); err != nil || !strings.Contains(out.String(), "origin/mainに、まだ入っていないコミットが2件あります") || !strings.Contains(out.String(), "## 開発版での扱い") {
-		t.Errorf("lacia update --check: %v\n%s", err, out.String())
-	}
-	// Once the build has taken it all in, the notice is over.
-	gitOut(t, env, src, "pull", "--quiet", "--ff-only")
-	buildCommit = func() string { return gitOut(t, env, src, "rev-parse", "HEAD") }
-	u.installed = time.Date(2026, 12, 16, 18, 0, 0, 0, task.JST)
-	if run := u.check("2026-12-17 17:00"); run.Outcome != schedule.RunNothing || strings.Join(run.Resolved, " ") != "check upstream" || len(u.pending()) != 0 {
-		t.Fatalf("after taking it in: %+v, %+v", run, u.pending())
-	}
-	// A build the clone does not know cannot be compared: it counts as a
-	// check that failed.
-	buildCommit = func() string { return strings.Repeat("0", 40) }
-	if run := u.check("2026-12-18 17:00"); !strings.Contains(run.Summary, "続けて1回目") || !strings.Contains(run.Summary, "クローン") {
-		t.Fatalf("an unknown build: %+v", run)
 	}
 }

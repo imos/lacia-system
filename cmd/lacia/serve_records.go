@@ -12,7 +12,6 @@ import (
 	"github.com/imos/lacia-system/internal/gitsync"
 	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
-	"github.com/imos/lacia-system/internal/todo"
 )
 
 // openRecords reads the records' own settings and opens the tasks.
@@ -34,7 +33,7 @@ func (s *serveRun) openRecords() error {
 	task.SetOwner(dir)
 	calendars := s.c.str("calendars")
 	if *calendars == "" {
-		// lacia init writes the list here, so that records need no setting
+		// lacia setup --calendar writes the list here, so that records need no setting
 		// to read their owner's calendar.
 		if path := filepath.Join(dir, calendarsFile); fileExists(path) {
 			*calendars = path
@@ -66,10 +65,7 @@ func (s *serveRun) startGitSync() {
 		if err := store.Reload(); err != nil {
 			return err
 		}
-		if s.snapshotState == nil {
-			guardCalendar(s.store.Records(), server.CalendarPath)
-		}
-		return todo.WriteLive(store, time.Now(), server.Waits, server.Requests, server.Handovers)
+		return nil
 	}}
 	server.Changed, server.Notice, server.Stuck = syncer.Kick, syncer.Notice, syncer.Stuck
 	server.PublishedRevision = syncer.PublishedRevision
@@ -115,8 +111,6 @@ func (s *serveRun) followRecords() {
 					slog.Info("task woken", "id", t.ID, "on_ready", t.OnReady)
 					if t.StartsWhenReady() {
 						server.StartReady(t)
-					} else {
-						server.ReviewReady(t)
 					}
 				}
 				if server.Changed != nil {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -41,9 +42,13 @@ type inventory struct {
 	errors []string
 }
 
-// Scan reads only the selected repository. Directory descriptors keep the walk
-// rooted even if a working directory is moved or replaced during the scan.
-func Scan(path string, now time.Time) (Report, error) {
+// Scan measures the lacia at path: the whole of its directory against the
+// limit, and each entry of its local/ to review. What a cleaning must keep
+// is marked: local/runtime, where the server keeps its state and logs, and
+// source, the clone of the binary's source, given relative to path when it
+// lies in the lacia. Directory descriptors keep the walk rooted even if a
+// working directory is moved or replaced during the scan.
+func Scan(path, source string, now time.Time) (Report, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return Report{}, err
@@ -58,29 +63,55 @@ func Scan(path string, now time.Time) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	report := Report{Root: path, MeasuredAt: now.UTC(), LimitGiB: limit, Complete: true, Errors: []string{}, Entries: []Entry{}}
+	report := Report{Root: path, MeasuredAt: now.UTC(), LimitGiB: limit, Complete: true, Errors: []string{}, Entries: []Entry{}, Kept: []Kept{}}
+	walk := inventory{root: path, now: now, seen: map[inode]bool{}, errors: []string{}}
+	stat, err := statOf(root)
+	if err != nil {
+		return Report{}, err
+	}
+	report.Bytes = walk.bytes(stat)
+	children, err := list(root)
+	if err != nil {
+		return Report{}, err
+	}
+	for _, child := range children {
+		if child.Name() != "local" {
+			var links []string
+			size, _ := walk.measure(root, child.Name(), child.Name(), &links)
+			report.Bytes += size
+		}
+	}
 	local, err := openDir(root, "local")
 	if errors.Is(err, os.ErrNotExist) {
-		return report, nil
+		return finish(report, walk, source), nil
 	}
 	if err != nil {
 		return Report{}, err
 	}
 	defer local.Close()
-
-	stat, err := statOf(local)
-	if err != nil {
+	if err := walk.entries(local, &report); err != nil {
 		return Report{}, err
 	}
-	walk := inventory{root: filepath.Join(path, "local"), now: now, seen: map[inode]bool{}, errors: []string{}}
-	report.Bytes = walk.bytes(stat)
+	return finish(report, walk, source), nil
+}
+
+// entries measures local/ and each entry in it.
+func (w *inventory) entries(local *os.File, report *Report) error {
+	stat, err := statOf(local)
+	if err != nil {
+		return err
+	}
+	report.LocalBytes = w.bytes(stat)
 	children, err := list(local)
 	if err != nil {
-		return Report{}, err
+		return err
 	}
 	for _, child := range children {
 		links := []string{}
-		size, updated := walk.measure(local, child.Name(), child.Name(), &links)
+		size, updated := w.measure(local, child.Name(), filepath.Join("local", child.Name()), &links)
+		for i := range links {
+			links[i] = strings.TrimPrefix(links[i], "local"+string(filepath.Separator))
+		}
 		days := 90
 		switch {
 		case size >= gib:
@@ -88,18 +119,45 @@ func Scan(path string, now time.Time) (Report, error) {
 		case size >= 100<<20:
 			days = 30
 		}
-		age := now.Sub(updated).Hours() / 24
-		report.Entries = append(report.Entries, Entry{
+		age := w.now.Sub(updated).Hours() / 24
+		entry := Entry{
 			Name: child.Name(), Bytes: size, AgeDays: max(0, age), ReviewAfterDays: days,
 			ReviewDue: age >= float64(days), Symlinks: links,
-		})
-		report.Bytes += size
+		}
+		if child.Name() == "runtime" {
+			entry.Keep, entry.ReviewDue = keepRuntime, false
+		}
+		report.Entries = append(report.Entries, entry)
+		report.LocalBytes += size
 	}
 	sort.SliceStable(report.Entries, func(i, j int) bool { return report.Entries[i].Bytes > report.Entries[j].Bytes })
-	report.Errors = walk.errors
+	return nil
+}
+
+const (
+	keepRuntime = "サーバーの状態とログの置き場所です。片づけません"
+	keepSource  = "本体のソースのクローンです。片づけません"
+)
+
+func finish(report Report, w inventory, source string) Report {
+	report.Bytes += report.LocalBytes
+	if source != "" && filepath.IsLocal(source) {
+		report.Kept = append(report.Kept, Kept{Path: filepath.ToSlash(source), Reason: keepSource})
+		for i, e := range report.Entries {
+			if filepath.Join("local", e.Name) == source {
+				report.Entries[i].Keep, report.Entries[i].ReviewDue = keepSource, false
+			}
+		}
+	}
+	for _, e := range report.Entries {
+		if e.Name == "runtime" {
+			report.Kept = append(report.Kept, Kept{Path: "local/runtime", Reason: keepRuntime})
+		}
+	}
+	report.Errors = w.errors
 	report.Complete = len(report.Errors) == 0
 	report.ExceedsLimit = float64(report.Bytes) > report.LimitGiB*gib
-	return report, nil
+	return report
 }
 
 func readLimit(root *os.File) (float64, error) {

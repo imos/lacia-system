@@ -71,8 +71,8 @@ func TestRunLog(t *testing.T) {
 	// IDs of their requests still use.
 	const github, calendar = "S1001", "S1002"
 	root := newRecords(t)
-	putDefinition(t, root, "areas/work/routines/S1001/routine.md", "---\nid: S1001\nlegacy_name: github\ndaily: \"09:00\"\n---\n\nGitHubを確認してください。\n")
-	putDefinition(t, root, "areas/work/routines/S1002/routine.md", "---\nid: S1002\nlegacy_name: calendar\noutput: none\nevery: 30m\n---\n\n予定を取得してください。\n")
+	putDefinition(t, root, "areas/work/routines/S1001/routine.md", "---\nid: S1001\nlegacy_name: github\nschedule: \"every day 09:00\"\n---\n\nGitHubを確認してください。\n")
+	putDefinition(t, root, "areas/work/routines/S1002/routine.md", "---\nid: S1002\nlegacy_name: calendar\noutput: none\nschedule: every 30 minutes\n---\n\n予定を取得してください。\n")
 
 	state := t.TempDir()
 	log := &RunLog{Root: root, State: stateFile(t, filepath.Join(state, "schedule-runs.json"))}

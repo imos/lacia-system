@@ -100,7 +100,7 @@ python3 macos/notifier/manage.py install build/LaciaNotifications.app \
 
 ## 設定（`config.json`）
 
-設定は、`~/Library/Application Support/Lacia Notifications/config.json`にあります。`install`が作ります。`lacia agent`は、通知の設定を定期的に読み直します。接続先や端末登録を変えたら、`lacia agent`を起動し直してください。
+設定は、`~/Library/Application Support/Lacia Notifications/config.json`にあります（`~/.config/lacia/notifier.json`があれば、そちらを使います。[設定と状態の置き場所](#設定と状態の置き場所)）。`install`が作ります。`lacia agent`は、通知の設定を定期的に読み直します。接続先や端末登録を変えたら、`lacia agent`を起動し直してください。
 
 ```json
 {
@@ -125,6 +125,7 @@ python3 macos/notifier/manage.py install build/LaciaNotifications.app \
 | `tasks_repo` | 読み取り専用のコピーの場所です |
 | `place` | このMacで申し送りを受けるときの、サーバーに登録した場所の名前です。省くと`local`です |
 | `schedule` | 別のサーバーから予約や申し送りを受け取るときの端末登録です。インストール時に設定します |
+| `daily_backup` | `true`にすると、`transport`に指定したcontextと名前空間のDeployment `lacia`から、端末へ[バックアップ](../kubernetes.md#vmの中のデータのバックアップ)を取ります。設定を変えたら`lacia agent`を起動し直してください |
 
 `enabled`、`meeting_notifications`、`meeting_source`、`exclude_meetings`、`lacia`は、省けません。どれかが欠けると、アプリは設定を読めず、何もしません。
 
@@ -248,6 +249,22 @@ macOSが通知の予約を落とすことがあるので、アプリは、出す
 - 同期が15分より長く止まると、1度だけ通知します。メニューバーのいちばん上で、同期の状態を確かめられます。
 
 [終了を待つ仕事](waits.md)の見張りも、`tasks_repo`を指定したときだけ動きます。
+
+## 読むためだけのレイシアを最新にする
+
+端末の設定（`lacia.conf`）で`mirror = true`にしたプロファイルのレイシアは、`lacia agent`が、`mirror-every`（指定しなければ30分、5分より短くはできません）ごとに最新にします。たとえば、仕事用の端末に置いた家族用の記録のコピーです。
+
+- 最新にする方法は、`tasks_repo`のコピーと同じ`git fetch`と`git merge --ff-only`です（`internal/agent/mirror.go`）。プッシュの宛先が`disabled://lacia-local-readonly`のコピーだけを扱い、プッシュはしません。会話もモデルも呼ばないので、うまくいっているあいだは、取得のほかに費用はかかりません。
+- 認証は、端末のGitの設定に任せます（macOSではキーチェーン）。入力を求める画面は出さずに失敗し、失敗として数えます。
+- 3回続けて失敗したときだけ、「読むためだけのレイシア（呼び名）の更新が止まっています」を1度通知します。呼び名は、プロファイルの`label`か、なければプロファイルの名前です。通知の種類は`sync`なので、これまでの通知アプリでも出ます。次に最新にできたら、数え直します。
+- 数と時刻は、`lacia agent`の状態のディレクトリーの`mirrors.json`に残します。ディレクトリーがないレイシアは、ほかの端末のために書いたものとみなして、何もしません。
+- 端末の設定は、見回りのたびに読み直すので、登録を足したり外したりしても、`lacia agent`を起動し直す必要はありません。
+- `lacia serve`も、`--config`のファイル（なければ端末の設定）にある`mirror`のレイシアを、同じように最新にします。3回続けて失敗すると、すべてのページの上に知らせを出します。`mirror`のレイシアがなければ、何もしません。
+- `mirror`のレイシアの中では、会話の起動と、記録を書くコマンドを断ります（[インストール](install.md#レイシアの場所)）。
+
+### 設定と状態の置き場所
+
+macOSの通知アプリは、設定を`~/.config/lacia/notifier.json`から先に読み、なければ`~/Library/Application Support/Lacia Notifications/config.json`を読みます。状態（通知の一覧、`lacia agent`の状態とログ、通知アプリの控え）は、`tasks_repo`のレイシアに`local/runtime/`があれば`local/runtime/agent/`に置き、なければ`~/Library/Application Support/Lacia Notifications/`に置きます。`lacia agent`も同じ決め方をするので、通知アプリが渡す`--state`と食い違いません。いまある設定と状態は、`lacia layout migrate`が、`config.json`ごと`local/runtime/agent/`へ移し、`config.json`の`tasks_repo`を移した先のレイシアにします。古い場所は、新しい場所へのリンクとして残すので、`manage.py`とlaunchdの定義は、これまでのパスのまま同じファイルを読み書きします。`manage.py uninstall --remove-state`は、古い場所がリンクのときは、リンクだけを外し、記録の中の状態は残します（[置き場所を移す](install.md#置き場所を移す)）。
 
 ## LinuxとWindowsの通知
 

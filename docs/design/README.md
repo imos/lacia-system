@@ -25,7 +25,7 @@
 | --- | --- |
 | [全体の構成](overview.md) | 1つの実行ファイルと役割、記録とコードの関係、サーバーと会話の関係、プロファイル |
 | [記録のリポジトリー](records.md) | タスクのディレクトリー、記録の設定（`.lacia/config.json`、`.lacia/serve.conf`）、Gitへの保存 |
-| [決まりと会話の起動](rules.md) | 実行ファイルに埋め込んだ決まり、記録の側での上書き、`lacia rules`、`lacia init`、`lacia codex`、`lacia claude` |
+| [決まりと会話の起動](rules.md) | 実行ファイルに埋め込んだ決まり、記録の側での上書き、`lacia rules`、`lacia codex`、`lacia claude` |
 | [依頼の受付](requests.md) | 順番待ち、窓口の会話とサブエージェント、CodexとClaude Codeの違い、状態を変えない依頼 |
 | [導入と更新](install.md) | `lacia setup`、`lacia update`、`lacia uninstall`、記録の初期の中身、常駐、`lacia doctor`の端末の点検 |
 | [設定の一覧](settings.md) | `lacia serve`の設定、記録の設定、環境変数 |

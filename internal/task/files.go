@@ -133,6 +133,10 @@ func (s *Store) PutFile(ref, kind, name string, r io.Reader, actor string) (Stor
 	case kind == FilesDir && used+size > MaxTaskFiles:
 		return StoredFile{}, fmt.Errorf("このタスクのfiles/が%d MiBを超えます。要らないものを消してから置いてください", MaxTaskFiles>>20)
 	}
+	if strings.HasSuffix(clean, ".md") {
+		data = closeSpacing(data)
+		size = int64(len(data))
+	}
 	if err := s.records.WriteFileNoSync(filepath.Join(t.Dir, kind, filepath.FromSlash(clean)), data, 0o644); err != nil {
 		return StoredFile{}, err
 	}

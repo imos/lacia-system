@@ -12,6 +12,7 @@ import (
 	"github.com/imos/lacia-system/internal/chat"
 	"github.com/imos/lacia-system/internal/effect/program"
 	"github.com/imos/lacia-system/internal/rules"
+	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
 )
 
@@ -61,5 +62,5 @@ func resolveWindowInstructions(text, root string, current rules.SessionRules) st
 	} else if current.Core != "" {
 		text = strings.TrimRight(text, "\n") + "\n\n---\n\nここからは、作業ディレクトリーの`AGENTS.md`が案内する、いつも守る決まりです。`lacia rules`でも読み直せます。\n\n" + current.Core
 	}
-	return current.AddBehavior(text)
+	return current.AddBehavior(text) + schedule.Memory(root)
 }

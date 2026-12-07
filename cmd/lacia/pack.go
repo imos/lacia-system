@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -20,11 +21,11 @@ import (
 const orgPackRoutineFile = "areas/system/routines/" + orgpack.RoutineID + "/routine.local.md"
 
 // openPackStore opens the record of the pack with its lock in the state of
-// the machine (LACIA_HOME/state). The server and the commands take it from
-// there, not from the server's setting state, so that both always meet on
-// the same lock.
+// the lacia (home.Runtime). The server and the commands take it from there,
+// not from the server's setting state, so that both always meet on the same
+// lock.
 func openPackStore(records *disk.Dir) (orgpack.Store, func(), error) {
-	locks, err := disk.OpenTools(home.State(os.Getenv))
+	locks, err := disk.OpenTools(filepath.Join(home.Runtime(os.Getenv, records.Path()), "state"))
 	if err != nil {
 		return orgpack.Store{}, nil, fmt.Errorf("組織パックのロックを置く状態のディレクトリーを開けませんでした: %w", err)
 	}
@@ -37,7 +38,7 @@ func runPack(args []string) error {
 	}
 	action := args[0]
 	switch action {
-	case "add", "status", "update", "mode", "rollback", "read":
+	case "add", "status", "update", "read":
 	default:
 		return usageError("pack")
 	}
@@ -66,7 +67,7 @@ func runPack(args []string) error {
 		positional = append(positional, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
-	one := action == "add" || action == "mode" || action == "read"
+	one := action == "add" || action == "read"
 	if one && len(positional) != 1 || !one && len(positional) != 0 {
 		return usageError("pack")
 	}
@@ -114,11 +115,7 @@ func runPack(args []string) error {
 			return nil
 		}
 		fmt.Printf("配布元 %s:%s/%s\n領域 %s\n取り込み済み %s\n", state.Current.Source.Repository, state.Current.Source.Branch, state.Current.Source.Directory, state.Area, state.Current.Commit)
-		if state.Auto {
-			fmt.Println("毎日確かめ、文書だけの変更を自動で取り込みます。")
-		} else {
-			fmt.Println("毎日確かめ、取り込む前におうかがいします。")
-		}
+		fmt.Println("毎日確かめ、文書だけの変更を自動で取り込みます。pack.jsonが変わったときは、取り込む前におうかがいします。")
 		return nil
 	case "read":
 		state, err := store.Load()
@@ -133,22 +130,6 @@ func runPack(args []string) error {
 			}
 		}
 		return errors.New("組織のパックにその知識や手順はありません")
-	case "mode":
-		v := positional[0]
-		if v != "review" && v != "auto-docs" {
-			return errors.New("reviewかauto-docsを指定してください")
-		}
-		if _, err := store.SetAuto(v == "auto-docs"); err != nil {
-			return err
-		}
-		fmt.Println("パックを毎日確かめるときの設定を保存しました。")
-		return nil
-	case "rollback":
-		if _, err := store.Rollback(); err != nil {
-			return err
-		}
-		fmt.Println("パックを取り込む前の状態に戻しました。その後の変更は、確認してから取り込みます。")
-		return nil
 	case "update":
 		return updatePack(ctx, root, store, fetch, check, acceptedCommit)
 	}

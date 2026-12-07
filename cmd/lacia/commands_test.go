@@ -49,7 +49,7 @@ func TestCommandTable(t *testing.T) {
 	if got := usageError("peer").Error(); !strings.HasPrefix(got, "使い方:\n  lacia peer tell ") || !strings.Contains(got, "\n  lacia peer status ") {
 		t.Errorf("usage of peer = %q", got)
 	}
-	if got := strings.Join(subcommands("self"), " "); got != "show tidy improve sleep dates" {
+	if got := strings.Join(subcommands("self"), " "); got != "show tidy sleep" {
 		t.Errorf("subcommands of self = %q", got)
 	}
 }

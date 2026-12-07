@@ -47,3 +47,23 @@ func TestNotifierInstalled(t *testing.T) {
 		t.Error("the app is there, but it is not seen")
 	}
 }
+
+func TestConnectPreservesTheInstalledNotifier(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	if err := os.MkdirAll(notifierApp(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(notifierApp(), "already-installed")
+	if err := os.WriteFile(settings, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := runSetup([]string{"--connect", "--tasks-repo", home, "--place", "mac",
+		"--schedule-device", "desk-device", "--schedule-secret-file", filepath.Join(home, "secret")})
+	if err == nil || !strings.Contains(err.Error(), "通知アプリが入っています") {
+		t.Fatalf("setup did not stop at the existing installation: %v", err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != "keep" {
+		t.Fatalf("the installed app changed: %v", err)
+	}
+}

@@ -312,7 +312,10 @@ def main():
         AGENT.unlink(missing_ok=True)
         if APP.exists(): shutil.rmtree(APP)
         if args.remove_state:
-            shutil.rmtree(STATE, ignore_errors=True)
+            # After lacia layout migrate, STATE is a link into the records,
+            # which uninstalling leaves.
+            if STATE.is_symlink(): STATE.unlink()
+            else: shutil.rmtree(STATE, ignore_errors=True)
             print('通知アプリと、常駐用の設定と、このMacの設定を削除しました。', file=sys.stderr)
             print('uninstalled; private_state_removed')
             return

@@ -297,7 +297,7 @@ func TestMarkdownSourceView(t *testing.T) {
 
 func TestScheduleFileSeparatesSettingsFromMarkdown(t *testing.T) {
 	store, h := setup(t)
-	valid := "---\nid: S1001\ntitle: \"朝の確認\"\ndaily: \"09:00\"\nlabel: <b>設定値</b>\n---\n\n## 手順\n\n[別の資料](procedure.md)\n"
+	valid := "---\nid: S1001\ntitle: \"朝の確認\"\nschedule: \"every day 09:00\"\nlabel: <b>設定値</b>\n---\n\n## 手順\n\n[別の資料](procedure.md)\n"
 	ordinary := "---\n\n最初の水平線です。\n\n---\n\n## 手順\n"
 	unclosed := "---\ntitle: 閉じていません\n\n## 手順\n"
 	for _, tc := range []struct {
@@ -305,10 +305,9 @@ func TestScheduleFileSeparatesSettingsFromMarkdown(t *testing.T) {
 		settings      bool
 	}{
 		{"routines/S1001/routine.md", valid, true},
-		{"schedules/morning.md", valid, true},
 		{"routines/S1001/other.md", valid, false},
 		{"routines/S1002/routine.md", ordinary, false},
-		{"schedules/unclosed.md", unclosed, false},
+		{"routines/S1003/routine.md", unclosed, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := filepath.Join(store.Root(), filepath.FromSlash(tc.name))
@@ -328,7 +327,7 @@ func TestScheduleFileSeparatesSettingsFromMarkdown(t *testing.T) {
 			}
 			if tc.settings {
 				before, article, _ := strings.Cut(body, `<article class="markdown">`)
-				for _, want := range []string{"<dt><code>daily</code></dt><dd>09:00</dd>", "<dd>&lt;b&gt;設定値&lt;/b&gt;</dd>"} {
+				for _, want := range []string{"<dt><code>schedule</code></dt><dd>every day 09:00</dd>", "<dd>&lt;b&gt;設定値&lt;/b&gt;</dd>"} {
 					if !strings.Contains(before, want) {
 						t.Errorf("settings missing %q", want)
 					}
@@ -710,4 +709,35 @@ func readTestHistory(t *testing.T, dir string) ([]byte, error) {
 	t.Helper()
 	lines, err := task.ReadHistory(dir, 0)
 	return []byte(strings.Join(lines, "\n")), err
+}
+
+func TestReadJSONAnswersBadRequestOnce(t *testing.T) {
+	cases := []struct {
+		name, body string
+		ok         bool
+	}{
+		{"empty", "", false},
+		{"malformed", "{", false},
+		{"too large", `{"text":"` + strings.Repeat("a", 64) + `"}`, false},
+		{"valid", `{"text":"hi"}`, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("POST", "/", strings.NewReader(c.body))
+			var in struct{ Text string }
+			if got := readJSON(w, r, 32, &in); got != c.ok {
+				t.Fatalf("readJSON = %v, want %v", got, c.ok)
+			}
+			if c.ok {
+				if w.Body.Len() != 0 || in.Text != "hi" {
+					t.Fatalf("valid body: response %q, decoded %q", w.Body, in.Text)
+				}
+				return
+			}
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), invalidJSONMessage) {
+				t.Fatalf("response %d %q", w.Code, w.Body)
+			}
+		})
+	}
 }

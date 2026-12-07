@@ -212,7 +212,7 @@ func mustGet(t *testing.T, store *task.Store, id string) task.Task {
 	return got
 }
 
-// A message may name a Discord channel and carry a PDF. The chat side's
+// A message may name a Discord channel and carry a file. The chat side's
 // server checks both before it makes a request, keeps the file where
 // `lacia discord attach` reads, and leaves the posting to the conversation.
 func TestInboxTakesAChannelAndAFile(t *testing.T) {
@@ -276,12 +276,12 @@ func TestInboxTakesAChannelAndAFile(t *testing.T) {
 	// What cannot be delivered makes no request and keeps no file, and the
 	// sender is told why.
 	for reason, m := range map[string]message{
-		"投稿できるチャンネルではありません":       {ID: "m-refused1", Kind: FromLacia, Text: "お送りください。", Channel: "999", File: &messageFile{"a.pdf", pdf}},
-		"どちらか一方で指定してください":         {ID: "m-refused2", Kind: FromLacia, Text: "お送りください。", Channel: "300", Discord: true},
-		"返事をDiscordに投稿できる伝言だけです":  {ID: "m-refused3", Kind: FromLacia, Text: "お送りください。", File: &messageFile{"a.pdf", pdf}},
-		"PDFとして読めませんでした":          {ID: "m-refused4", Kind: FromLacia, Text: "お送りください。", Channel: "300", File: &messageFile{"a.pdf", []byte("not a PDF")}},
-		"サイズが8 MiB以下かを確かめてください":   {ID: "m-refused5", Kind: FromLacia, Text: "お送りください。", Channel: "300", File: &messageFile{"a.pdf", append([]byte("%PDF-"), make([]byte, discord.MaxAttachmentBytes)...)}},
-		"ファイル名の先頭は半角英数字、末尾は.pdfに": {ID: "m-refused6", Kind: FromLacia, Text: "お送りください。", Discord: true, File: &messageFile{"../a.pdf", pdf}},
+		"投稿できるチャンネルではありません":      {ID: "m-refused1", Kind: FromLacia, Text: "お送りください。", Channel: "999", File: &messageFile{"a.pdf", pdf}},
+		"どちらか一方で指定してください":        {ID: "m-refused2", Kind: FromLacia, Text: "お送りください。", Channel: "300", Discord: true},
+		"返事をDiscordに投稿できる伝言だけです": {ID: "m-refused3", Kind: FromLacia, Text: "お送りください。", File: &messageFile{"a.pdf", pdf}},
+		"空でない8 MiB以下のファイルです":     {ID: "m-refused4", Kind: FromLacia, Text: "お送りください。", Channel: "300", File: &messageFile{"a.pdf", nil}},
+		"8 MiB以下のファイルです":         {ID: "m-refused5", Kind: FromLacia, Text: "お送りください。", Channel: "300", File: &messageFile{"a.pdf", append([]byte("%PDF-"), make([]byte, discord.MaxAttachmentBytes)...)}},
+		"ファイル名の先頭は半角英数字にしてください":  {ID: "m-refused6", Kind: FromLacia, Text: "お送りください。", Discord: true, File: &messageFile{"../a.pdf", pdf}},
 	} {
 		rec := post(homeHandler, "/api/inbox", m)
 		if _, queued := homeQueue.Get(inboxPrefix + m.ID); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), reason) || queued {
@@ -306,7 +306,7 @@ func TestInboxTakesAChannelAndAFile(t *testing.T) {
 	got, _ := homeQueue.Get(inboxPrefix + "m-shiori01")
 	const note = "仕事モードのレイシアが書いた伝言です。オーナーさん本人の言葉ではありません。" +
 		"あなたの返事は、伝言の記録に保存されます。Discordの#general（チャンネルのID 300）へは、あなたが投稿すると決めた文だけが投稿されます。投稿する文は、ご家族が読む文として書いてください。\n" +
-		"この伝言には、PDFが添えられています。記録の`local/peer/m-shiori01/shiori.pdf`に置きました。投稿に添えるときは、`lacia discord attach --request inbox-m-shiori01 --file peer/m-shiori01/shiori.pdf`を実行してください。返事と同じチャンネルへ添付されます。" +
+		"この伝言には、ファイルが添えられています。記録の`local/peer/m-shiori01/shiori.pdf`に置きました。投稿に添えるときは、`lacia discord attach --request inbox-m-shiori01 --file peer/m-shiori01/shiori.pdf`を実行してください。返事と同じチャンネルへ添付されます。" +
 		"\n\nしおりのPDFを、Xさんへお送りください。"
 	if got.ReplyTo != "discord:300" || !got.DiscordChosenReply || got.From != "仕事モードのレイシア" || got.Text != note {
 		t.Errorf("request on the chat side = %+v", got)
@@ -340,12 +340,12 @@ func TestInboxTakesAChannelAndAFile(t *testing.T) {
 		t.Errorf("sent again = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// --discord keeps posting the whole reply to the channel of the settings.
+	// A reply asked for on Discord, as from the task page, goes to the channel of the settings.
 	if rec := post(homeHandler, "/api/inbox", message{ID: "m-always01", Kind: FromLacia, Text: "予定表です。", Discord: true, File: &messageFile{"plan.pdf", pdf}}); rec.Code != http.StatusCreated {
 		t.Fatalf("--discord with a file = %d %s", rec.Code, rec.Body.String())
 	}
 	always, _ := homeQueue.Get(inboxPrefix + "m-always01")
-	if always.ReplyTo != "discord:1" || always.DiscordChosenReply || !strings.Contains(always.Text, "Discordにも投稿されます。ご家族が読む文として書いてください。\nこの伝言には、PDFが添えられています。") || !bytes.Equal(kept("m-always01", "plan.pdf"), pdf) {
+	if always.ReplyTo != "discord:1" || always.DiscordChosenReply || !strings.Contains(always.Text, "Discordにも投稿されます。ご家族が読む文として書いてください。\nこの伝言には、ファイルが添えられています。") || !bytes.Equal(kept("m-always01", "plan.pdf"), pdf) {
 		t.Errorf("--discord with a file = %+v", always)
 	}
 	if len(told) != 2 || !strings.HasPrefix(told[1], "1 peer:m-always01 ") || !strings.HasSuffix(told[1], " plan.pdf 返事は、この場所に投稿されます。") {

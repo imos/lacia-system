@@ -25,11 +25,9 @@ type Row struct {
 	URL                string
 	Project            *project.Project // the project the task belongs to, if any
 	ParentTask         *task.Task
-	HandoverAction     string
 	Waits              wait.TaskWaits
 	HandoverConditions []taskHandoverCondition
 	RequestFinished    bool
-	ReadyReviewPending bool
 	RequestRunning     bool
 	Queued             bool
 	KeeperQuiet        bool // the keeper ran no command for caller.Active
@@ -132,20 +130,11 @@ type Section struct {
 
 func (s *Server) section(key, title, hint string, tasks []task.Task, list taskListContext) Section {
 	sec := Section{Key: key, Title: title, Hint: hint, Count: len(tasks)}
-	var handoverActions map[string]string
-	if key == "review" && s.Handovers != nil && len(tasks) > 0 {
-		handoverActions = make(map[string]string)
-		for _, h := range s.Handovers.List(func(h handover.Handover) bool { return h.RequestedAction() != "" }) {
-			handoverActions[h.TaskID] = summary(h.RequestedAction(), 110)
-		}
-	}
 	for _, area := range s.Store.Areas() {
 		block := Block{Area: area}
 		for _, t := range tasks {
 			if t.Area == area {
-				row := s.homeRow(t, list)
-				row.HandoverAction = handoverActions[t.ID]
-				block.Rows = append(block.Rows, row)
+				block.Rows = append(block.Rows, s.homeRow(t, list))
 			}
 		}
 		if len(block.Rows) == 0 {
@@ -162,7 +151,6 @@ func (s *Server) section(key, title, hint string, tasks []task.Task, list taskLi
 // homeRow adds the parent as context without changing the task's position.
 func (s *Server) homeRow(t task.Task, list taskListContext) Row {
 	row := list.row(t)
-	row.ReadyReviewPending = s.readyReviewPending(t)
 	s.setStatusAge(&row, list)
 	row.Project = s.projectOf(t)
 	if t.Parent != "" {

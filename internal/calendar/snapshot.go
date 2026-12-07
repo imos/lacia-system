@@ -76,12 +76,11 @@ const (
 // Snapshot is a validated snapshot narrowed to the display scope.
 // The zero value means "nothing fetched yet".
 type Snapshot struct {
-	Available    bool
-	DirectGoogle bool
-	UpdatedAt    time.Time
-	RangeStart   time.Time // JST midnight, inclusive
-	RangeEnd     time.Time // JST midnight, exclusive
-	Sources      []Source
+	Available  bool
+	UpdatedAt  time.Time
+	RangeStart time.Time // JST midnight, inclusive
+	RangeEnd   time.Time // JST midnight, exclusive
+	Sources    []Source
 }
 
 // Source is one calendar of one account.
@@ -171,7 +170,7 @@ func parse(data []byte, scope []ScopeEntry) (Snapshot, error) {
 	if v, _ := top["schema_version"].(float64); v != 1 || zoneErr != nil || zone == "" || zone == "Local" {
 		return Snapshot{}, errors.New("invalid_calendar_schema")
 	}
-	snap := Snapshot{Available: true, DirectGoogle: top["direct_google"] == true}
+	snap := Snapshot{Available: true}
 	var err error
 	if snap.UpdatedAt, err = parseTimestamp(top["updated_at"], loc); err != nil {
 		return Snapshot{}, err

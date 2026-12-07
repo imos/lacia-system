@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/imos/lacia-system/internal/self"
+	"github.com/imos/lacia-system/internal/web"
 )
 
 var updateDocs = flag.Bool("update", false, "rewrite the tables of docs/design/settings.md from the settings table")
@@ -107,6 +110,8 @@ func TestSettingsTable(t *testing.T) {
 func homeEnv(t *testing.T) (dir, root string) {
 	dir = t.TempDir()
 	setHome(t, dir)
+	// A command in a lacia uses that one; the tests run outside any.
+	t.Chdir(dir)
 	for _, name := range []string{"LACIA_HOME", "LACIA_TASKS", "LACIA_CONFIG_DIR", "XDG_CONFIG_HOME", "LACIA_CONFIG", "LACIA_PROFILE"} {
 		t.Setenv(name, "")
 	}
@@ -122,22 +127,27 @@ func TestLoadServeConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *c.str("state") != filepath.Join(dir, ".lacia", "state") || *c.str("self-at") != nightAt || *c.str("self") != "memory/self.md" || *c.str("config") != "" {
+	if *c.str("state") != filepath.Join(dir, ".local", "state", "lacia", "state") || *c.str("self-at") != nightAt || *c.str("self") != "memory/self.md" || *c.str("config") != "" {
 		t.Fatalf("state=%q self-at=%q self=%q config=%q", *c.str("state"), *c.str("self-at"), *c.str("self"), *c.str("config"))
 	}
+	// The notes outlive the night they were written for, so that what is
+	// remembered later can point back to them.
+	if *c.str("notice-log") != "log/notices" {
+		t.Fatalf("notice-log=%q", *c.str("notice-log"))
+	}
 
-	// The machine's file of older versions is read while the new one is
+	// The machine's file in the place so far is read while the new one is
 	// missing; the records' file comes last and may set only its own part.
-	old := writeFile(t, filepath.Join(dir, ".config", "lacia", "serve.conf"), "codex = codex\nlabel = 端末\nself-at = 05:00\n")
+	old := writeFile(t, filepath.Join(dir, ".lacia", "config", "lacia.conf"), "codex = codex\nlabel = 端末\nself-at = 05:00\n")
 	writeFile(t, filepath.Join(root, ".lacia", "serve.conf"), "label = 記録\nself = off\naddr = 0.0.0.0:1\n")
 	c, err = loadServeConfig([]string{"--root", root, "--addr", "127.0.0.1:2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.stale || *c.str("config") != old || *c.str("label") != "端末" || *c.str("self") != off || *c.str("addr") != "127.0.0.1:2" {
-		t.Fatalf("stale=%v config=%q label=%q self=%q addr=%q", c.stale, *c.str("config"), *c.str("label"), *c.str("self"), *c.str("addr"))
+	if *c.str("config") != old || *c.str("label") != "端末" || *c.str("self") != off || *c.str("addr") != "127.0.0.1:2" {
+		t.Fatalf("config=%q label=%q self=%q addr=%q", *c.str("config"), *c.str("label"), *c.str("self"), *c.str("addr"))
 	}
-	if c.origin["addr"] != "コマンドライン" || !strings.Contains(c.origin["label"], "serve.confの2行目") || !strings.Contains(c.origin["self"], filepath.Join(".lacia", "serve.conf")+"の2行目") || c.origin["self-model"] != "" {
+	if c.origin["addr"] != "コマンドライン" || !strings.Contains(c.origin["label"], "lacia.confの2行目") || !strings.Contains(c.origin["self"], filepath.Join(".lacia", "serve.conf")+"の2行目") || c.origin["self-model"] != "" {
 		t.Fatalf("origin = %v", c.origin)
 	}
 	if !strings.Contains(nightSummary(c), "self = off") {
@@ -145,15 +155,15 @@ func TestLoadServeConfig(t *testing.T) {
 	}
 
 	// The new place wins once it is there.
-	writeFile(t, filepath.Join(dir, ".lacia", "config", "lacia.conf"), "claude = claude\n[home]\ninbox = true\npeer = work\n[work]\nurl = http://work\n")
+	writeFile(t, filepath.Join(dir, ".config", "lacia", "lacia.conf"), "claude = claude\n[home]\ninbox = true\npeer = work\n[work]\nurl = http://work\n")
 	os.Remove(filepath.Join(root, ".lacia", "serve.conf"))
 	c, err = loadServeConfig([]string{"--root", root, "--profile", "home"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The side that answers its peer rewrites first.
-	if c.stale || *c.str("codex") != "" || *c.str("self-at") != nightAtInbox || c.origin["config"] != "デフォルトの場所" {
-		t.Fatalf("stale=%v codex=%q self-at=%q origin=%v", c.stale, *c.str("codex"), *c.str("self-at"), c.origin)
+	if *c.str("codex") != "" || *c.str("self-at") != nightAtInbox || c.origin["config"] != "デフォルトの場所" {
+		t.Fatalf("codex=%q self-at=%q origin=%v", *c.str("codex"), *c.str("self-at"), c.origin)
 	}
 	writeFile(t, filepath.Join(root, ".lacia", "serve.conf"), "self-at = off\n")
 	if c, err = loadServeConfig([]string{"--root", root}); err != nil || *c.str("self-at") != off || !strings.Contains(nightSummary(c), "self-at = off") {
@@ -203,33 +213,16 @@ func TestNightAgent(t *testing.T) {
 	}
 }
 
-func TestNoticeOldPlaces(t *testing.T) {
-	dir, _ := homeEnv(t)
-	var out bytes.Buffer
-	noticeOldPlaces([]string{"task", "list"}, &out, true)
-	if out.Len() != 0 {
-		t.Fatalf("told without old settings: %s", out.String())
+func TestNoticeLogOff(t *testing.T) {
+	_, root := homeEnv(t)
+	writeFile(t, filepath.Join(root, ".lacia", "serve.conf"), "notice-log = off\n")
+	c, err := loadServeConfig([]string{"--root", root})
+	if err != nil {
+		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, ".config", "lacia", "logins.json"), "{}")
-	noticeOldPlaces([]string{"task", "list"}, &out, false)
-	noticeOldPlaces([]string{"serve"}, &out, true)
-	if out.Len() != 0 {
-		t.Fatalf("told a conversation or the server: %s", out.String())
-	}
-	noticeOldPlaces([]string{"codex"}, &out, true)
-	// The commands are for the shell, which needs a path of Windows quoted.
-	word := func(path string) string {
-		if strings.Contains(path, `\`) {
-			return "'" + path + "'"
-		}
-		return path
-	}
-	if !strings.Contains(out.String(), "mv "+word(filepath.Join(dir, ".config", "lacia"))+" "+word(filepath.Join(dir, ".lacia", "config"))) {
-		t.Fatalf("notice: %s", out.String())
-	}
-	out.Reset()
-	noticeOldPlaces([]string{"codex"}, &out, true)
-	if out.Len() != 0 {
-		t.Fatalf("told twice: %s", out.String())
+	s := &serveRun{c: c, server: &web.Server{}}
+	s.logNotices(&self.Keeper{})
+	if s.server.NoticeLog != "" {
+		t.Fatalf("NoticeLog=%q, want none with off", s.server.NoticeLog)
 	}
 }

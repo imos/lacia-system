@@ -18,7 +18,7 @@ ClaudeとCodexを、それぞれ複数のログイン（課金先）で使い分
     "claude-flat": {"label": "定額", "command": ["claude"], "billing": "flat"},
     "claude-enterprise": {"command": ["claude"], "config_dir": "~/.claude-enterprise", "billing": "metered"},
     "codex-work": {"command": ["codex"], "config_dir": "~/.codex-work", "billing": "flat", "effort": "high"},
-    "codex-personal": {"command": ["codex"], "config_dir": "~/.codex", "billing": "flat"}
+    "codex-personal": {"command": ["codex"], "config_dir": "~/.codex", "billing": "flat", "fast": true}
   }
 }
 ```
@@ -30,8 +30,9 @@ ClaudeとCodexを、それぞれ複数のログイン（課金先）で使い分
 | `config_dir` | そのログインの設定と認証を置く場所です。Claude Codeには`CLAUDE_CONFIG_DIR`、Codexには`CODEX_HOME`として渡します。省くと、それぞれのいつもの場所（`~/.claude`、`~/.codex`）を使います。Claude Codeに`~/.claude`をそのまま渡すと、`~/.claude/.claude.json`という別のファイルが作られるので、`~/.claude`と書いたときは渡しません |
 | `billing` | 定額（`flat`）か、従量課金（`metered`）です。省くと、定額として扱い、起動の1行にそう表示します |
 | `model`、`effort` | そのプロファイルで使うモデルとエフォートです。モデルには、`opus`や`sol`のようなシリーズの名前も、`gpt-6.1-sol`のようなバージョンまでの名前も書けます。親と子を分ける指定もできます |
+| `fast` | `lacia codex`で起動するCodexの速度です。`true`を指定すると、対応するモデルでFastを使い始めます。省くか`false`を指定すると、通常速度で始まり、会話中もFastを選べなくなります。この項目でUltra Fastは有効になりません |
 | `unattended` | `logins`の`unattended`と同じです |
-| `account` | 仕事用（`work`）か、個人用（`personal`）です。個人用のプロファイルへの問い合わせには、答えを最小限の要約にするよう書き添えます |
+| `account` | 仕事用（`work`）か、個人用（`personal`）です |
 | `can` | そのログインで読めるものの名前です。`slack`、`work-mail`、`personal-mail`のように、オーナーさんが決めて書きます |
 | `auto` | `can`のうち、従量課金のプロファイルでも、オーナーさんにうかがわずに問い合わせてよいものです |
 | `fallback` | そのプロファイルにログインしていないときや、問い合わせが失敗したときに、代わりに使うプロファイルを、順に書きます |
@@ -39,7 +40,7 @@ ClaudeとCodexを、それぞれ複数のログイン（課金先）で使い分
 | `default_profile` | `lacia claude`と`lacia codex`で、名前を付けなかったときに使うプロファイルです |
 | `versions` | シリーズのバージョンを、すべてのプロファイルで固定します。課金先よりも、モデルの好みの問題だからです |
 
-`logins`に書いたログインも、プロファイルとして使えます。`work`に`codex`のコマンドがあれば`codex-work`、`claude`のコマンドがあれば`claude-work`です。`codex_home`は`config_dir`として扱い、`billing`、`model`、`effort`はありません。`profiles`に同じ名前（たとえば`codex-work`）を書くと、そちらを使います。記録に残るログインの名前は`work`のままです。これまでの`lacia`も読めるように`logins`を残したまま、新しい`lacia`には課金の種類やモデルを伝えられます。
+`logins`に書いたログインも、プロファイルとして使えます。`work`に`codex`のコマンドがあれば`codex-work`、`claude`のコマンドがあれば`claude-work`です。`codex_home`は`config_dir`として扱い、`billing`、`model`、`effort`、`fast`はありません。`profiles`に同じ名前（たとえば`codex-work`）を書くと、そちらを使います。記録に残るログインの名前は`work`のままです。これまでの`lacia`も読めるように`logins`を残したまま、新しい`lacia`には課金の種類やモデルを伝えられます。
 
 ### 起動するプロファイルの選び方
 
@@ -85,6 +86,10 @@ ClaudeとCodexを、それぞれ複数のログイン（課金先）で使い分
 
 エフォートの組では、左右に1つずつ書きます。空の側や余分な区切りは起動前に知らせます。Codexでは、右側に設定したエフォートを親のモデルの対応段階に合わせて引き下げません。Claude Codeでは、`CLAUDE_CODE_EFFORT_LEVEL`が設定されていれば親と子の両方に優先します。スラッシュの記法を解釈するのは、レイシアが読む引数と設定です。CLIにそのまま渡す引数には、各CLIの記法を使ってください。
 
+### CodexでFastを使う
+
+`lacia codex`と`lacia codex-<名前>`では、選んだプロファイルの`fast`を使います。省くと、Codexの設定に以前の速度が残っていても通常速度になり、FastとUltra Fastは選べなくなります。`fast`はモデルやエフォートと同じ`logins.json`の`profiles`に書き、Codexの設定ファイルは起動時に書き換えません。個別の起動でCodexの引数に速度を明示したときは、その指定が優先します。
+
 ### プロファイルの準備
 
 新しいログインを使い始めるときは、プロファイルを`logins.json`に書いてから、`lacia <プロファイル名> login`でログインします。
@@ -119,7 +124,7 @@ lacia consult --need slack [--task T0000] "#general で、きょうの障害に�
 
 - システムの一時ディレクトリーに作った空の場所で起動し、終わったら消します。会話は保存しません（Claude Codeは`--no-session-persistence`、Codexは`--ephemeral`）。
 - Claude Codeは`-p`で、`--permission-mode dontAsk`にして、コマンドの実行とファイルの書き込みのツール（`Bash`、`Edit`、`Write`など）を外します。`consult_tools`に書いたツールだけを、尋ねずに使えます。Codexは`exec`で、サンドボックスを読み取りだけにします。
-- 読むことだけをして、送信や書き込みをしないこと、答えを短くまとめることを、問い合わせに書き添えます。個人用のプロファイルには、最小限の要約にすることも足します。
+- 読むことだけをして、送信や書き込みをしないこと、答えを短くまとめることを、問い合わせに書き添えます。個人用のプロファイルにも、同じ文だけを添えます。答えにメールの本文などをどこまで写すかは、質問に合わせて会話が判断します。（2026-12-06、オーナーさんの指示）
 - `LACIA_API`、`LACIA_TASKS`などの記録の場所と、ほかの会話の識別子は渡しません。ただし、同じ端末で動くので、記録のファイルを読めないようにすることまではできません。
 
 ### フォールバック
@@ -136,7 +141,7 @@ lacia consult --need slack [--task T0000] "#general で、きょうの障害に�
 
 ## Webの「ログイン」のページ
 
-画面のない環境（コンテナーの中など）でも、ターミナルを開かずにログインを済ませられるように、Webに「ログイン」のページ（`/logins`）があります。オーナーさんとして確かめられた接続でだけ開けます（設定の`web-owner-auth`か`web-owner-alb`で確かめた接続か、この端末の中からの接続です）。
+画面のない環境（コンテナーの中など）でも、ターミナルを開かずにログインを済ませられるように、Webに「ログイン」のページ（`/logins`）があります。オーナーさんとして確かめられた接続でだけ開けます（設定の`web-owner-alb`で確かめた接続か、この端末の中からの接続です）。
 
 | ログイン | ページでのはたらき |
 | --- | --- |
@@ -172,7 +177,7 @@ CodexやClaude Codeのログインをもう1つ使いたいときは、ページ
 
 ## このマシンのログインの一覧
 
-アカウントを使い分けている人は、ログインごとの起動方法を、`~/.lacia/config/logins.json`に書きます。ディレクトリーは、環境変数`LACIA_CONFIG_DIR`で変えられます。以前のバージョンの場所（`~/.config/lacia/logins.json`）にだけファイルがあるときは、そちらを読みつづけます。移し方は、[道具の置き場所](settings.md#道具の置き場所)にあります。
+アカウントを使い分けている人は、ログインごとの起動方法を、`~/.config/lacia/logins.json`か`~/.lacia/config/logins.json`に書きます。両方にあるときは、`~/.config/lacia/logins.json`を読みます。ディレクトリーは、環境変数`LACIA_CONFIG_DIR`で変えられます。読む順は、[端末の設定とログインの一覧と秘密の場所](settings.md#端末の設定とログインの一覧と秘密の場所)にあります。
 
 ```json
 {

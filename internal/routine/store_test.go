@@ -28,7 +28,7 @@ func newRoot(t *testing.T) string {
 	root := t.TempDir()
 	for name, text := range map[string]string{
 		".lacia/config.json":                   `{"format":2,"areas":["work"]}`,
-		"areas/work/routines/S1001/routine.md": "---\nid: S1001\ntitle: 確認\ndaily: 09:00\n---\n",
+		"areas/work/routines/S1001/routine.md": "---\nid: S1001\ntitle: 確認\nschedule: every day 09:00\n---\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

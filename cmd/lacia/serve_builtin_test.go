@@ -22,7 +22,7 @@ func changesServer(t *testing.T, config string) *serveRun {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, ".lacia", "config.json"), config)
 	writeFile(t, filepath.Join(root, "areas", "system", "routines", "S0002", "routine.local.md"), "---\nid: S0002\n---\n")
-	writeFile(t, filepath.Join(root, "areas", "personal", "routines", "S0003", "routine.md"), "---\nid: S0003\ndaily: 08:00\n---\n\n振り返ります。\n")
+	writeFile(t, filepath.Join(root, "areas", "personal", "routines", "S0003", "routine.md"), "---\nid: S0003\nschedule: every day 08:00\n---\n\n振り返ります。\n")
 	store, err := task.Open(root)
 	if err != nil {
 		t.Fatal(err)

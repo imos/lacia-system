@@ -291,47 +291,111 @@ func TestMessagesGoToTheMainConversationThatHasTheTask(t *testing.T) {
 	}
 }
 
-func TestAnUnansweredMessageGoesToTheNextConversation(t *testing.T) {
+func TestAnUnansweredNoticeStaysWithItsConversation(t *testing.T) {
 	store, s, h, now := setupWaits(t)
 	setDestinationTestServer(s)
-	// local-claude keeps the task, local-codex works on it, and another
-	// Codex wrote in its history.
+	// local-claude keeps the task, and another Codex wrote in its history.
+	// A notice is not taken to that Codex, nor to a new conversation.
 	as(t, h, otherMacCodex, "POST", "/api/tasks/T1001", `{"log":"調べました。"}`)
 	as(t, h, macClaude, "POST", "/api/tasks/T1001", `{"keep":true}`)
 	store.SetStatus("T1001", task.Waiting, "local-claude", "")
 	window := caller.Caller{Place: "work", Host: "pod", Agents: []caller.Agent{{Kind: caller.Codex, PID: 1, Session: "window"}}}
 	id := addMacHandover(t, h, window, "", handover.KindNotice)
-	deliver := func(attempt string) {
-		t.Helper()
-		for _, body := range []string{`{"start":"mac","place":"local","attempt":"` + attempt + `"}`, `{"via":"届けました","attempt":"` + attempt + `"}`} {
-			if code := dispatchMacHandover(h, id, body); code != http.StatusOK {
-				t.Fatalf("%s = %d", body, code)
-			}
+	for _, body := range []string{`{"start":"mac","place":"local","attempt":"one"}`, `{"via":"届けました","attempt":"one"}`} {
+		if code := dispatchMacHandover(h, id, body); code != http.StatusOK {
+			t.Fatalf("%s = %d", body, code)
 		}
-	}
-	deliver("one")
-	if item, _ := s.Handovers.Get(id); item.Conversation != macClaude.Key() {
-		t.Fatalf("first = %+v", item)
 	}
 	*now = now.Add(handover.AckWithin - time.Second)
 	s.tickHandovers(*now)
-	if item, _ := s.Handovers.Get(id); item.Conversation != macClaude.Key() || len(item.Tried) != 0 {
-		t.Fatalf("moved before three minutes: %+v", item)
+	if item, _ := s.Handovers.Get(id); item.Held {
+		t.Fatalf("held before three minutes: %+v", item)
 	}
 	*now = now.Add(time.Second)
 	s.tickHandovers(*now)
 	item, _ := s.Handovers.Get(id)
-	if item.Conversation != otherMacCodex.Key() || item.Next != "local-codex" || item.State != handover.Queued || len(item.Tried) != 1 {
-		t.Fatalf("second = %+v", item)
+	if item.Conversation != macClaude.Key() || !item.Held || len(item.Tried) != 0 || item.State != handover.Delivered {
+		t.Fatalf("after three minutes = %+v", item)
 	}
-	deliver("two")
-	// The first one reads it late: it may still take it, being the first.
-	// The second one is then refused.
+	*now = now.Add(time.Minute)
+	s.tickHandovers(*now)
+	if item, _ := s.Handovers.Get(id); item.Conversation != macClaude.Key() || len(item.Tried) != 0 {
+		t.Fatalf("moved later = %+v", item)
+	}
+	*now = now.Add(handover.UnreadAfter)
+	s.tickHandovers(*now)
+	if item, _ := s.Handovers.Get(id); item.UnreadTold.IsZero() {
+		t.Fatalf("unread not recorded = %+v", item)
+	}
 	as(t, h, macClaude, "POST", "/api/handovers/"+id, `{"ack":true}`)
 	if code := status(h, otherMacCodex, "/api/handovers/"+id, `{"ack":true}`); code != http.StatusConflict {
-		t.Fatalf("a second receipt = %d", code)
+		t.Fatalf("a receipt by another conversation = %d", code)
 	}
-	if log := logOf(t, store, "T1001"); !strings.Contains(log, "local-claude（3分以内に受け取りがありませんでした）。local-codexへ届け直します。") {
-		t.Errorf("log = %s", log)
+	log := logOf(t, store, "T1001")
+	for _, want := range []string{"ほかの会話へは回さず、local-claudeが読むまで残します。", "10分たっても読まれていません。"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q: %s", want, log)
+		}
+	}
+}
+
+func TestANoticeMayBeReadByItsFirstConversationAfterAnother(t *testing.T) {
+	store, s, h, now := setupWaits(t)
+	setDestinationTestServer(s)
+	// local-codex works on the task, and local-claude keeps it: a notice
+	// to local-codex goes on to local-claude, the keeper.
+	as(t, h, macClaude, "POST", "/api/tasks/T1001", `{"keep":true}`)
+	store.SetStatus("T1001", task.Waiting, "local-claude", "")
+	window := caller.Caller{Place: "work", Host: "pod", Agents: []caller.Agent{{Kind: caller.Codex, PID: 1, Session: "window"}}}
+	as(t, h, otherMacCodex, "POST", "/api/tasks/T1001", `{"log":"調べました。"}`)
+	id := addMacHandover(t, h, window, "local-codex", handover.KindNotice)
+	if _, _, err := s.Handovers.Update(id, func(item *handover.Handover) bool {
+		item.Conversation, item.ConversationLabel = otherMacCodex.Key(), "local-codex"
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{"start":"mac","place":"local","attempt":"one"}`, `{"via":"届けました","attempt":"one"}`} {
+		if code := dispatchMacHandover(h, id, body); code != http.StatusOK {
+			t.Fatalf("%s = %d", body, code)
+		}
+	}
+	*now = now.Add(handover.AckWithin)
+	s.tickHandovers(*now)
+	item, _ := s.Handovers.Get(id)
+	if item.Conversation != macClaude.Key() || len(item.Tried) != 1 {
+		t.Fatalf("not taken to the keeper: %+v", item)
+	}
+	for _, body := range []string{`{"start":"mac","place":"local","attempt":"two"}`, `{"via":"届けました","attempt":"two"}`} {
+		if code := dispatchMacHandover(h, id, body); code != http.StatusOK {
+			t.Fatalf("%s = %d", body, code)
+		}
+	}
+	as(t, h, macClaude, "POST", "/api/handovers/"+id, `{"ack":true}`)
+	if code := status(h, otherMacCodex, "/api/handovers/"+id, `{"ack":true}`); code != http.StatusOK {
+		t.Fatalf("the first conversation reading it late = %d", code)
+	}
+}
+
+// A conversation that took the handover and then ended is written in the
+// task's history; nothing starts again on its own.
+func TestEndOfAcknowledgedConversationIsLogged(t *testing.T) {
+	store, s, h, _ := setupWaits(t)
+	setDestinationTestServer(s)
+	id := addMacHandover(t, h, caller.Caller{}, "local-codex", "")
+	if code := dispatchMacHandover(h, id, `{"start":"mac","place":"local","attempt":"one"}`); code != http.StatusOK {
+		t.Fatalf("start = %d", code)
+	}
+	if code := status(h, macCodex, "/api/handovers/"+id, `{"ack":true}`); code != http.StatusOK {
+		t.Fatalf("receipt = %d", code)
+	}
+	if code := dispatchMacHandover(h, id, `{"attempt":"one","end":1}`); code != http.StatusOK {
+		t.Fatalf("end = %d", code)
+	}
+	if log := logOf(t, store, "T1001"); !strings.Contains(log, "終了コード1で終わりました") {
+		t.Fatalf("history = %s", log)
+	}
+	if open := s.Handovers.List(func(h handover.Handover) bool { return !h.Closed() }); len(open) != 0 {
+		t.Fatalf("another delivery was queued: %+v", open)
 	}
 }

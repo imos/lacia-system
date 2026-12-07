@@ -29,13 +29,16 @@ func TestTaskCommandsFollowARound(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const rules = "# タスクの本文を書く手順"
-	if _, shown, err := run("set", "T1001", "doing"); err != nil || !strings.Contains(shown, rules) {
+	if shown, _, err := run("set", "T1001", "doing"); err != nil || !strings.Contains(shown, "`lacia rules body`を読み直してください") {
 		t.Fatalf("the start of a round shows %q: %v", shown, err)
 	}
 	save("日付のない報告です。")
-	if _, shown, err := run("set", "T1001", "review"); err == nil || !strings.Contains(err.Error(), "日付で始まっていません") || !strings.Contains(shown, rules) {
-		t.Fatalf("a refusal shows %q: %v", shown, err)
+	// An undated report is let through with a warning.
+	if out, _, err := run("set", "T1001", "review"); err != nil || !strings.Contains(out, "日付で始まっていません") {
+		t.Fatalf("an undated report: %q: %v", out, err)
+	}
+	if _, _, err := run("set", "T1001", "doing"); err != nil {
+		t.Fatal(err)
 	}
 	save("2026-12-01にいただいたご依頼を受け、調べました。")
 	if out, _, err := run("check", "T1001", "直す"); err != nil || !strings.Contains(out, "「直す」に印を付けました。") {
@@ -44,13 +47,13 @@ func TestTaskCommandsFollowARound(t *testing.T) {
 	if _, _, err := run("set", "T1001", "review"); err != nil {
 		t.Fatal(err)
 	}
-	if out, _, err := run("log", "T1001", "--rounds"); err != nil || !strings.Contains(out, "1  ") || !strings.Contains(out, "2026-12-01にいただいたご依頼を受け、調べました。") {
+	if out, _, err := run("log", "T1001", "--rounds"); err != nil || !strings.Contains(out, "2  ") || !strings.Contains(out, "2026-12-01にいただいたご依頼を受け、調べました。") {
 		t.Errorf("rounds = %q %v", out, err)
 	}
-	if out, _, err := run("log", "T1001", "--round", "1"); err != nil || !strings.Contains(out, "- [x] 直す") {
-		t.Errorf("round 1 = %q %v", out, err)
+	if out, _, err := run("log", "T1001", "--round", "2"); err != nil || !strings.Contains(out, "- [x] 直す") {
+		t.Errorf("round 2 = %q %v", out, err)
 	}
-	if _, _, err := run("log", "T1001", "--round", "2"); err == nil {
+	if _, _, err := run("log", "T1001", "--round", "3"); err == nil {
 		t.Error("a round that has not ended was shown")
 	}
 	store, _ := task.Open(root)

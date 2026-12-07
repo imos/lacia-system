@@ -126,10 +126,41 @@ func (t *Tab) Eval(ctx context.Context, script string, out any) error {
 	return json.Unmarshal(r.Result.Value, out)
 }
 
-// Type types text into the element that has the focus, as keystrokes do.
-// The text does not appear in any script.
-func (t *Tab) Type(ctx context.Context, text string) error {
-	return t.send(ctx, "Input.insertText", map[string]any{"text": text}, nil)
+const fillLoginField = `function (selector, text) {
+  if (this.location.origin !== '` + loginOrigin + `') return false;
+  const field = this.querySelector(selector);
+  if (!field || field.offsetParent === null || field.disabled || field.readOnly) return false;
+  field.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, text);
+  field.dispatchEvent(new Event('input', {bubbles: true}));
+  return this.activeElement === field && field.value === text;
+}`
+
+// Fill binds the operation to the current document. A navigation invalidates
+// its CDP object, and the new document cannot receive the credentials.
+func (t *Tab) Fill(ctx context.Context, selector, text string) (bool, error) {
+	var doc struct {
+		Result struct {
+			ObjectID string `json:"objectId"`
+		} `json:"result"`
+	}
+	if err := t.send(ctx, "Runtime.evaluate", map[string]any{"expression": "document"}, &doc); err != nil {
+		return false, err
+	}
+	if doc.Result.ObjectID == "" {
+		return false, errors.New("入力先の画面を確かめられませんでした")
+	}
+	defer t.send(ctx, "Runtime.releaseObject", map[string]any{"objectId": doc.Result.ObjectID}, nil)
+	var result struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	err := t.send(ctx, "Runtime.callFunctionOn", map[string]any{
+		"objectId": doc.Result.ObjectID, "functionDeclaration": fillLoginField, "returnByValue": true,
+		"arguments": []map[string]string{{"value": selector}, {"value": text}},
+	}, &result)
+	return result.Result.Value, err
 }
 
 // Front brings the tab to the front of the screen.

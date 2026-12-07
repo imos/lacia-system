@@ -23,7 +23,7 @@ irm https://raw.githubusercontent.com/imos/lacia-system/main/install.ps1 | iex
 - Gitが入っていないMacでは、Xcodeのコマンドラインツールを入れる画面が開きます。「インストール」を押し、終わったら、同じ1行をもう1度実行します。
 - Gitが入っていないLinuxでは、`sudo apt install git`（Debian、Ubuntu）のように、パッケージマネージャーで入れるコマンドを表示して止まります。管理者の権限が要るためです。入れたら、同じ1行をもう1度実行します。
 
-質問の中身と、ほかの入れ方は、このあとの節にあります。以前のバージョンで入れた方のうち、記録のフォルダーに`Makefile`、`tools/`、`LACIA_SOURCE`がある方は、[ひな形から入れたMacを移す](#ひな形から入れた-mac-を移す)を読んでください。仕組みの詳しい説明は、設計の文書の[導入と更新](design/install.md)にあります。
+質問の中身と、ほかの入れ方は、このあとの節にあります。仕組みの詳しい説明は、設計の文書の[導入と更新](design/install.md)にあります。
 
 ## 始める前に
 
@@ -33,7 +33,7 @@ irm https://raw.githubusercontent.com/imos/lacia-system/main/install.ps1 | iex
 - GitHubのアカウント
 - ターミナル。Macでは「ターミナル」、Windowsでは「PowerShell」（「Windows PowerShell」でもかまいません）を使います。コマンドは、ターミナルに貼り付けて実行します。
 
-導入で置くファイルは、ホームの下だけです。実行ファイルや設定は`~/.lacia`（Windowsでは`%USERPROFILE%\.lacia`）にまとまります。ほかに、MacとLinuxでは`~/.local/bin/lacia`のリンク、ログインのときにサーバーを起動する登録（Macは`~/Library/LaunchAgents/jp.imoz.lacia.serve.plist`、Linuxは`~/.config/systemd/user/jp.imoz.lacia.serve.service`、Windowsはタスクスケジューラのタスク）、記録のフォルダーを置きます。通知アプリを入れたときは、`~/Applications`にアプリが加わります。
+導入で置くファイルは、ホームの下だけです。実行ファイルは`~/.local/state/lacia`に、端末の設定は`~/.config/lacia`に置き、`~/.local/bin/lacia`から起動します（Windowsでは`%USERPROFILE%`の下の同じ場所です）。サーバーの状態とログは、記録のフォルダーの`local/runtime`に置きます。前のバージョンで入れた端末は、`~/.lacia`にまとめていました（[置き場所を移す](#置き場所を移す)）。ほかに、ログインのときにサーバーを起動する登録（Macは`~/Library/LaunchAgents/jp.imoz.lacia.serve.plist`、Linuxは`~/.config/systemd/user/jp.imoz.lacia.serve.service`、Windowsはタスクスケジューラのタスク）、記録のフォルダーを置きます。通知アプリを入れたときは、`~/Applications`にアプリが加わります。
 
 レイシアは、管理者の権限を使いません。WindowsでGit for Windowsを入れるときだけ、wingetが管理者の確認の画面を出すことがあります。
 
@@ -44,7 +44,7 @@ irm https://raw.githubusercontent.com/imos/lacia-system/main/install.ps1 | iex
 | ソフト | 何に使うか | 入れ方 |
 | --- | --- | --- |
 | Git | 記録をしまいます | Windowsでは、wingetでGit for Windowsを入れます。Macでは、Xcodeのコマンドラインツールの画面を開きます。Linuxでは、入れるコマンドを表示して止まります |
-| GitHubのコマンド（`gh`） | 記録のリポジトリーを作り、記録を保存するときのログインに使います | GitHubが配布しているものを取得し、チェックサムを確かめてから、`~/.lacia/bin`に置きます。MacとLinuxでは、`~/.local/bin/gh`のリンクも置きます |
+| GitHubのコマンド（`gh`） | 記録のリポジトリーを作り、記録を保存するときのログインに使います | GitHubが配布しているものを取得し、チェックサムを確かめてから、道具の置き場所の`bin`に置きます。MacとLinuxでは、`~/.local/bin/gh`のリンクも置きます |
 | Claude Code | わたしが考えたり、作業したりするのに使います（AnthropicのAI） | 公式の導入のコマンドを実行します。Mac、Linuxは`curl -fsSL https://claude.ai/install.sh \| bash`、Windowsは`irm https://claude.ai/install.ps1 \| iex`です |
 | Codex | 同じく、わたしが使います（OpenAIのAI） | 公式の導入のコマンドを実行します。Mac、Linuxは`curl -fsSL https://chatgpt.com/codex/install.sh \| sh`、Windowsは`irm https://chatgpt.com/codex/install.ps1 \| iex`です |
 
@@ -71,7 +71,7 @@ irm https://raw.githubusercontent.com/imos/lacia-system/main/install.ps1 | iex
 
 「おすすめ」を選ぶと、どの作業をどちらで動かすかを、わたしに任せていただくことになります。わたしの新しいバージョンで、おすすめの割り当てが変わったときは、`lacia update`のあとから、それに合わせて動きます。「だけを使う」を選ぶと、バージョンが変わっても、その道具だけを使います。
 
-片方しか入っていないときは尋ねずに、入っているほうだけを使うように決めます。「だけを使う」を選んだのと同じなので、あとでもう一方を入れても、送り先は増えません。あとで両方を使う形（おすすめ）に切り替えたいときや、選び直したいときは、端末の設定（`~/.lacia/config/lacia.conf`）の`agents`の行を、`agents = recommended`、`agents = claude`、`agents = codex`のどれかに書き換えて、`lacia restart --when-idle`を実行します。どちらも入っていないときは「おすすめ」として記録し、あとで入れた道具で動きはじめます。
+片方しか入っていないときは尋ねずに、入っているほうだけを使うように決めます。「だけを使う」を選んだのと同じなので、あとでもう一方を入れても、送り先は増えません。あとで両方を使う形（おすすめ）に切り替えたいときや、選び直したいときは、端末の設定（`~/.config/lacia/lacia.conf`。前のバージョンで入れた端末では`~/.lacia/config/lacia.conf`）の`agents`の行を、`agents = recommended`、`agents = claude`、`agents = codex`のどれかに書き換えて、`lacia restart --when-idle`を実行します。どちらも入っていないときは「おすすめ」として記録し、あとで入れた道具で動きはじめます。
 
 Codexの会話は、会話の中のコマンドがわたしのサーバーへつながるように、Codexのサンドボックスのネットワークを開けて起動します。そのため、会話の中のコマンドは、GitHubなどの外へもつながります。ファイルへの書き込みは、サンドボックスのまま、記録のフォルダーに限られます。Codexの設定に`network_access`をご自分で書いているときは、そちらに従います。[夜の処理](#夜の処理)は、ネットワークを止めたまま動きます。詳しくは、[Codexの会話のネットワーク](design/logins.md#codexの会話のネットワーク)にあります。
 
@@ -97,7 +97,7 @@ Codexの会話は、会話の中のコマンドがわたしのサーバーへつ
 
 はじめての導入では、`lacia setup`が`gh`を入れ、ログインするかを尋ねます（[足りないソフトを入れる](#足りないソフトを入れる)）。そこでログインすれば、この節の手順は要りません。あとからご自分で済ませるときは、次のようにします。
 
-1. `gh`を入れます。`lacia setup --install-tools=yes`を実行すると、`~/.lacia/bin`に入ります。Homebrewを使っているMacでは`brew install gh`でも入ります。ほかの方法は、<https://cli.github.com/>にあります。
+1. `gh`を入れます。`lacia setup --install-tools=yes`を実行すると、道具の置き場所の`bin`に入ります。Homebrewを使っているMacでは`brew install gh`でも入ります。ほかの方法は、<https://cli.github.com/>にあります。
 2. ターミナルで、次の2つを実行します。
 
    ```sh
@@ -162,14 +162,14 @@ Windowsでは、スクリプトをスクリプトブロックとして実行す�
 要るものは、Goと`git`です。Goは<https://go.dev/dl/>から入れます。`git`がないMacでは、`xcode-select --install`でXcodeのコマンドラインツールを入れると、`git`と`make`が入ります。
 
 ```sh
-git clone https://github.com/imos/lacia-system.git ~/.lacia/src
-make -C ~/.lacia/src install
+git clone https://github.com/imos/lacia-system.git ~/lacia-system
+make -C ~/lacia-system install
 ```
 
-`make install`は、ビルドした実行ファイルの`lacia setup`を呼びます。そこから先は、[スクリプトで入れる](#スクリプトで入れる)と同じです。`lacia setup`へ引数を渡すときは、`SETUP`に書きます。
+`make install`は、ビルドした実行ファイルの`lacia setup`を呼び、クローンの場所を端末の設定の`source`に書きます。`lacia update`は、そのクローンを新しくしてビルドします。クローンは、あとで`lacia layout migrate`で記録のフォルダーの`local/git/`へ移せます。そこから先は、[スクリプトで入れる](#スクリプトで入れる)と同じです。`lacia setup`へ引数を渡すときは、`SETUP`に書きます。
 
 ```sh
-make -C ~/.lacia/src install SETUP="--repo https://github.com/<名前>/<リポジトリー>.git"
+make -C ~/lacia-system install SETUP="--repo https://github.com/<名前>/<リポジトリー>.git"
 ```
 
 Goは、本体の`go.mod`の`go`の行にあるバージョン以降が要ります。`toolchain`の行には、リリースを作るGoのバージョンが書いてあります。手元のGoのほうが古ければ、Goのデフォルトの設定では、ビルドの前にそのバージョンを自動で取得します。
@@ -194,11 +194,11 @@ $env:LACIA_GITHUB_ORG = '（組織の案内にある組織の名前）'
 irm https://raw.githubusercontent.com/imos/lacia-system/main/install.ps1 | iex
 ```
 
-クローンして入れるときも、同じ`export`の行のあとに`make -C ~/.lacia/src install`を実行します。
+クローンして入れるときも、同じ`export`の行のあとに`make -C ~/lacia-system install`を実行します。
 
 `LACIA_GITHUB_ORG`を設定すると、`lacia setup`は、組織の中に`<ユーザー名>-lacia-records`という名前の非公開のリポジトリーをすすめます。組織では、メンバーのリポジトリーが同じ場所に並ぶためです。
 
-`lacia setup`は、受け取った値を`~/.lacia/config/google-client.json`に、持ち主だけが読める権限で書きます。記録のリポジトリーには入りません。予定を読むアカウントは、導入のあとで設定します（[予定の連携](#予定の連携)）。
+`lacia setup`は、受け取った値を、端末の設定と同じ場所の`google-client.json`に、持ち主だけが読める権限で書きます。記録のリポジトリーには入りません。予定を読むアカウントは、導入のあとで設定します（[予定の連携](#予定の連携)）。
 
 ## 導入のあと
 
@@ -260,7 +260,7 @@ lacia setup
 
 ### つなぐ
 
-1. 記録のフォルダーで、`lacia init --calendar <予定を読む Google アカウントのアドレス>`を実行します。`lacia init`は、呼び名と、予定を読むアカウントを設定するコマンドで、記録を消すことはありません。呼び名を尋ねられたら、何も入力せずにEnterを押すと、いまの呼び名のままになります。記録の`.lacia/calendars.json`に、そのアカウントの予定を読む設定が書かれます。
+1. `lacia setup --calendar <予定を読む Google アカウントのアドレス>`を実行します。導入済みの端末では、記録を消したり、何かを尋ねたりはしません。記録の`.lacia/calendars.json`に、そのアカウントの予定を読む設定が書かれます。
 2. `lacia restart --when-idle`を実行して、サーバーを起動し直します。
 3. ホームの画面のいちばん上の「予定の連携」を開き、アカウントの欄の「Googleで許可する」を押します。Googleの画面で、予定を読むアカウントを選んで、許可します。わたしが求めるのは、予定を読む許可だけです。
 
@@ -295,88 +295,26 @@ echo 'self-at = off' >> '<記録のフォルダー>/.lacia/serve.conf' && lacia 
 lacia update
 ```
 
-導入したときと同じ方法で、新しいバージョンを入れます。スクリプトで入れた端末では、同じスクリプト（Windowsは`install.ps1`）で最新のリリースを取得し、クローンして入れた端末では`~/.lacia/src`を新しくしてビルドします。Windowsで、ソースから入れた端末（[Windowsでソースから入れる](windows-trial.md)）では、ソースで取り出したコミットをビルドします。Windowsでは、`lacia update`をPowerShellから実行します。サーバーは、処理中の依頼を終えてから、新しいバージョンで起動し直します。導入のときに`--no-autostart`を付けて、ログインのときにサーバーを起動する登録をしなかったMacでは、更新しても、登録は足されません。
+導入したときと同じ方法で、新しいバージョンを入れます。スクリプトで入れた端末では、同じスクリプト（Windowsは`install.ps1`）で最新のリリースを取得し、クローンして入れた端末では、端末の設定の`source`のクローン（なければ`~/.lacia/src`）を新しくしてビルドします。Windowsで、ソースから入れた端末（[Windowsでソースから入れる](windows-trial.md)）では、ソースで取り出したコミットをビルドします。Windowsでは、`lacia update`をPowerShellから実行します。サーバーは、処理中の依頼を終えてから、新しいバージョンで起動し直します。導入のときに`--no-autostart`を付けて、ログインのときにサーバーを起動する登録をしなかったMacでは、更新しても、登録は足されません。
 
-スクリプトで入れた端末では、わたしが毎日17時に、新しいリリースが出ていないかを確かめます。更新を勝手に入れることは、ありません。次のどちらかのときだけ、ホームの「要対応」でお知らせします。
+スクリプトで入れた端末では、わたしが毎日17時に、新しいリリースが出ていないかを確かめます。更新を勝手に入れることは、ありません。新しいリリースがあるときだけ、ホームの「要対応」でお知らせします。セキュリティ上大きな変化があるリリースなら、そのことも添えます。
 
-- 新しいリリースに、セキュリティ上大きな変化があるとき
-- 新しいリリースがあり、前回の更新から13日以上たっているとき
+お知らせが出たら、わたしに「更新の中身を教えて」とお伝えください。何が変わるのか、記録のリポジトリーにどんな影響があるのか、更新のあとにしていただくことがあるのかを、整理してお話しします。更新に合わせて記録のファイルに直しが要るときは、更新のあとに、わたしが直します。直しが多いときは、タスクにして進めます。入れるときは「更新して」、今回は入れないときは「今回は見送る」とお伝えください。見送ったときは、さらに新しいリリースが出たときに、もう1度お知らせします。
 
-お知らせが出たら、わたしに「更新の中身を教えて」とお伝えください。何が変わるのか、記録のリポジトリーにどんな影響があるのか、更新のあとにしていただくことがあるのかを、整理してお話しします。更新に合わせて記録のファイルに直しが要るときは、更新のあとに、わたしが直します。直しが多いときは、タスクにして進めます。入れるときは「更新して」、今回は入れないときは「今回は見送る」とお伝えください。見送ったときは、お知らせが出はじめた日から2週間ごとに、もう1度お知らせします。次がいつになるのかは、見送るときにお伝えします。その前でも、セキュリティ上大きな変化のあるリリースが新しく出たら、お知らせします。
+確かめる時刻を変えるときと、確かめるのをやめるときは、記録の`areas/system/routines/S0004/routine.local.md`の冒頭に、`schedule: "every day 09:00"`や`enabled: false`の行を足します。
 
-確かめる時刻を変えるときと、確かめるのをやめるときは、記録の`areas/system/routines/S0004/routine.local.md`の冒頭に、`daily: "09:00"`や`enabled: false`の行を足します。
+## 置き場所を移す
 
-<!-- ja-spacing: keep-next-line -->
-## ひな形から入れた Mac を移す
-
-以前は、ひな形のリポジトリーを複製して記録のリポジトリーを作り、その中で`make install`を実行して入れていました。ひな形のリポジトリーは、もうありません。この方法で入れたMacは、次の手順で、いまの形に移せます。記録の中身は、そのまま使います。記録のフォルダーに`Makefile`、`tools/`、`LACIA_SOURCE`があれば、ひな形から入れた記録です。
-
-移すと、置き場所と使うコマンドが、次のように変わります。
-
-| もの | ひな形から入れたとき | 移したあと |
-| --- | --- | --- |
-| `lacia`の実行ファイル | `~/.local/bin/lacia` | `~/.lacia/bin/lacia`。`~/.local/bin/lacia`は、そこへのリンクになります |
-| 端末の設定 | `~/.config/lacia/serve.conf` | `~/.lacia/config/lacia.conf` |
-| サーバーの状態 | `~/.local/state/lacia` | 同じ場所です。端末の設定の`state`の行が、この場所を指しています |
-| サーバーのログ | `~/.local/state/lacia/serve.log` | `~/.lacia/logs/serve.log` |
-| ログインのときにサーバーを起動する登録 | `make autostart` | `lacia setup`。同じ名前（`jp.imoz.lacia.serve`）の登録を書き直します。`make autostart`を使っていなかったMacでは、最後の手順の`lacia setup`で登録します |
-| 更新するコマンド | `make update` | `lacia update` |
-| 通知アプリ | `make notifier` | `lacia setup --notifier`。入れてあれば、`lacia setup`が同じバージョンに作り直します |
-| 取り除くコマンド | `make uninstall` | `lacia uninstall` |
-
-### 1.新しいlaciaを入れる
-
-[スクリプトで入れる](#スクリプトで入れる)か、[クローンして入れる](#クローンして入れる)のコマンドを、そのまま実行します。記録のリポジトリーを作る手順は要りません。`make autostart`を使わずに、`make serve`でサーバーを動かしていた方は、先にそのターミナルでCtrl-Cを押して、サーバーを止めておきます。最後の手順で登録するサーバーと、同じアドレスを使うためです。
-
-`lacia setup`は、以前の置き場所にある端末の設定を読んで、その記録を使いつづけます。何も尋ねずに、実行ファイルを置き、ログインのときにサーバーを起動する登録があれば書き直して、動いているサーバーに、処理が終わったら新しいバージョンで起動し直すよう頼みます。通知アプリが入っていれば、同じバージョンに作り直します。通知アプリの設定は、そのまま残ります。
-
-組織のOAuthクライアントが入ったひな形から入れた方は、[組織の設定を使う](#組織の設定を使う)の環境変数を設定せずに実行します。記録の`.lacia/google-client.json`と、それを指す`.lacia/serve.conf`の`google-client`の行が、そのまま使われます。
-
-### 2.端末の設定を移す
-
-記録のフォルダーで`lacia doctor`を実行すると、「端末の設定を、以前のバージョンの置き場所から読んでいます。」と出て、移すためのコマンドが表示されます。ふだんは、次の4行です。
+前のバージョンで入れたMacとLinuxは、実行ファイルや設定を`~/.lacia`にまとめていました。そのままでも動きます。`lacia doctor`が「以前のバージョンの置き場所」と伝えたら、次のコマンドで、新しい置き場所へ移せます。
 
 ```sh
-mkdir -p ~/.lacia
-mv ~/.config/lacia ~/.lacia/config
-ln -s ~/.lacia/config ~/.config/lacia
-mv ~/.lacia/config/serve.conf ~/.lacia/config/lacia.conf && ln -s lacia.conf ~/.lacia/config/serve.conf
+lacia layout migrate --check
+lacia layout migrate
 ```
 
-以前の置き場所には、新しい置き場所へのリンクが残ります。いま動いているサーバーは、以前の置き場所の名前で設定を読むためです。リンクは、消さずに置いておきます。
+`--check`は、何も動かさずに、移すものと大きさ、移すあいだ止める常駐、つなぎ直すGitの作業ツリー、古い場所を書いているファイルを表示します。表示を確かめてから、動いている会話（CodexとClaude Code）を閉じて、`lacia layout migrate`を実行します。記録のフォルダーは`~/lacia`へ、本体のクローンは記録のフォルダーの`local/git/`へ、端末の設定は`~/.config/lacia`へ、サーバーと通知アプリの状態とログは記録のフォルダーの`local/runtime/`へ移ります。古い場所には、新しい場所へのリンクを残します。何も消しません。
 
-続けて、端末の設定（`~/.lacia/config/lacia.conf`）を開きます。`window-rollover`の行があれば、消します。いまのバージョンでは使わない項目で、残っているとログに注意が出ます。`root`、`state`、`codex`か`claude`、`git-sync`の行は、そのまま使います。
-
-最後に、もう1度`lacia setup`を実行します。ログインのときにサーバーを起動する登録が、新しい置き場所の設定を指すように書き直されます。登録がなかったMacでは、ここで登録されます。登録したくないときは、`lacia setup --no-autostart`を実行します。
-
-### 3.記録から、ひな形の道具を消す
-
-ひな形が記録に置いたファイルのうち、次のものは、いまは使いません。
-
-- `Makefile`、`tools/`、`LACIA_SOURCE`（古いひな形では`LACIA_VERSION`）は、消します。移したあとに`make autostart-off`、`make uninstall`、`make update`を実行すると、`lacia setup`が書いた登録やリンクを外したり、以前の形に戻したりします。
-- `LICENSE`は、ひな形のMITのライセンスです。消してかまいません。記録の初期の中身は、いまはMIT No Attributionで使えるので、記録に条文を置く必要はありません。
-- `README.md`は、ひな形の導入の案内のままなら、消してかまいません。ご自分で書き足していれば、残します。
-- `.gitignore`、`AGENTS.md`、`CLAUDE.md`、`.lacia/`、`memory/`、`rules/`、`areas/`は、記録の中身です。残します。
-
-消す前に、記録の手順が`tools/`のスクリプトを使っていないかを確かめます。2026-11-25から11-27ごろのひな形では、`areas/personal/procedures/local-storage.md`が`python3 tools/local-storage.py .`を使っていました。その行は、`lacia doctor local --root . --json`に書き換えます。
-
-```sh
-cd <記録のフォルダー>
-git grep -n 'tools/' -- areas memory rules
-git rm -r --ignore-unmatch Makefile tools LACIA_SOURCE LACIA_VERSION LICENSE
-git commit -m "以前のひな形の道具を外す"
-git push
-```
-
-`README.md`も消すときは、`git rm`の行に足します。ひな形の道具が残っているあいだは、`lacia doctor`が「以前のひな形の道具が残っています」と知らせます。
-
-### 4.確かめる
-
-記録のフォルダーで`lacia doctor`を実行して、「直すこと」が出ないことを確かめます。
-
-次にログインするまでは、サーバーは以前の登録のまま動き、ログを`~/.local/state/lacia/serve.log`に書きます。ログインし直すと、新しい登録で起動し、`~/.lacia/logs/serve.log`に書くようになります。以前のログは、要らなければ消せます。
-
-これからは、`lacia update`で更新します。
+移したあとは、CodexとClaude Codeが、`~/lacia`で初めて起動したときに、信頼してよいかを尋ねます。元に戻すときは、`lacia layout migrate --undo`を実行します。古い場所のリンクは、しばらく使って問題がないことを確かめてから消します。Windowsと、Podのように環境変数`LACIA_HOME`で置き場所を決めている端末では、まだ移せません。詳しくは、[置き場所を移す](design/install.md#置き場所を移す)にあります。
 
 ## やめるとき
 
@@ -384,12 +322,12 @@ git push
 lacia uninstall
 ```
 
-消すものの一覧を表示して、`yes`の入力を待ちます。消すのは、ログインのときにサーバーを起動する登録、通知アプリ、`~/.local/bin/lacia`と、`lacia setup`が置いた`~/.local/bin/gh`のリンク、`~/.lacia`です。記録のフォルダーと、GitHubのリポジトリーは残ります。`lacia setup`が入れたGit、Claude Code、Codexは残ります。
+消すものの一覧を表示して、`yes`の入力を待ちます。消すのは、ログインのときにサーバーを起動する登録、通知アプリ、`~/.local/bin/lacia`と、`lacia setup`が置いた`~/.local/bin/gh`のリンク、`~/.local/state/lacia`のバージョン、`~/.config/lacia`、前のバージョンで入れた端末では`~/.lacia`です。記録のフォルダー（その中の`local/`も）と、GitHubのリポジトリーは残ります。`lacia setup`が入れたGit、Claude Code、Codexは残ります。
 
 Windowsでは、使っている実行ファイルを消せないので、`lacia.exe`を別のフォルダーへコピーし、そのコピーで`uninstall`を実行します。
 
 ```powershell
-Copy-Item "$env:USERPROFILE\.lacia\bin\lacia.exe" "$env:TEMP\lacia-uninstall.exe"
+Copy-Item (Get-Command lacia).Source "$env:TEMP\lacia-uninstall.exe"
 & "$env:TEMP\lacia-uninstall.exe" uninstall
 ```
 
@@ -410,11 +348,11 @@ Copy-Item "$env:USERPROFILE\.lacia\bin\lacia.exe" "$env:TEMP\lacia-uninstall.exe
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
 
-Windowsでは、`lacia.exe`は`%USERPROFILE%\.lacia\bin`にあります。わたしのサーバーが起動すると、この場所をご自分の`PATH`に足すので、新しく開いたPowerShellから`lacia`で呼べます。
+Windowsでは、`lacia.exe`の入口は`%USERPROFILE%\.local\bin`にあります。わたしのサーバーが起動すると、この場所を、実行ファイルのコピーの場所（`%USERPROFILE%\.local\state\lacia\bin`。前のバージョンで入れた端末では`%USERPROFILE%\.lacia\bin`）より前に、ご自分の`PATH`に足すので、新しく開いたPowerShellから`lacia`で呼べます。
 
 ### サーバーが動いていない
 
-ログ（`~/.lacia/logs/serve.log`）に、止まった理由が書かれています。直したら、`lacia setup`を実行します。ログインのときにサーバーを起動する登録がなければ、登録し直します。
+ログ（記録のフォルダーの`local/runtime/logs/serve.log`。前のバージョンで入れた端末では`~/.lacia/logs/serve.log`。`lacia doctor`が場所を表示します）に、止まった理由が書かれています。直したら、`lacia setup`を実行します。ログインのときにサーバーを起動する登録がなければ、登録し直します。
 
 ### 依頼を受け付けられない
 

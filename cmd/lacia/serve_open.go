@@ -2,16 +2,17 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/imos/lacia-system/internal/calendar"
 	"github.com/imos/lacia-system/internal/caller"
 	"github.com/imos/lacia-system/internal/daylog"
+	"github.com/imos/lacia-system/internal/deploying"
 	"github.com/imos/lacia-system/internal/effect/disk"
 	"github.com/imos/lacia-system/internal/effect/network"
 	"github.com/imos/lacia-system/internal/gcal"
@@ -51,7 +52,6 @@ type serveRun struct {
 
 	// snapshotState is nil when the server shows no calendar.
 	snapshotState  *calendar.SnapshotState
-	snapshotInput  string
 	directCalendar bool
 	fetcher        *gcal.Fetcher
 
@@ -133,9 +133,6 @@ func (s *serveRun) loadFamily() error {
 			return err
 		}
 	}
-	if s.family.Mail != nil && *s.c.str("codex") == "" {
-		return errors.New("Discordからメールを確認するときは、メール連携を使えるCodexを指定してください")
-	}
 	return nil
 }
 
@@ -176,8 +173,7 @@ func (s *serveRun) loadRouting() error {
 func (s *serveRun) newWebServer() {
 	c := s.c
 	// Without pages, only the doors for the peer are open from outside.
-	s.server = &web.Server{Store: s.store, Version: version(), Label: *c.str("label"), PeerLabel: s.peerLabel, PeerURL: s.peerURL, People: *c.str("people"), Site: *c.str("site"), DoorOnly: !*c.on("pages"), CalendarPath: *c.str("calendar"),
-		WebOwnerAuth:         *c.on("web-owner-auth"),
+	s.server = &web.Server{Store: s.store, Version: version(), Label: *c.str("label"), PeerLabel: s.peerLabel, PeerURL: s.peerURL, People: *c.str("people"), Site: *c.str("site"), DoorOnly: !*c.on("pages"),
 		WebOwnerALB:          *c.str("web-owner-alb"),
 		ListenAddr:           *c.str("addr"),
 		HideCalendarHolidays: s.hideCalendarHolidays,
@@ -200,6 +196,15 @@ func (s *serveRun) openState() error {
 	if s.server.Handovers, err = handover.Open(handovers); err != nil {
 		return err
 	}
+	marks, err := s.state.MakeSub("deploying", 0o700)
+	if err != nil {
+		return err
+	}
+	if s.server.Deploying, err = deploying.Open(marks); err != nil {
+		return err
+	}
+	loc := s.store.Location()
+	s.server.Deploying.Now = func() time.Time { return time.Now().In(loc) }
 	if *s.c.on("waits") {
 		// What is waited for outside a conversation, such as cluster jobs.
 		waits, err := s.state.MakeSub("waits", 0o700)

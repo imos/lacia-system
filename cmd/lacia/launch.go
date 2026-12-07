@@ -11,6 +11,7 @@ import (
 	"github.com/imos/lacia-system/internal/agentcli"
 	"github.com/imos/lacia-system/internal/chat"
 	"github.com/imos/lacia-system/internal/effect/disk"
+	"github.com/imos/lacia-system/internal/home"
 	"github.com/imos/lacia-system/internal/login"
 	"github.com/imos/lacia-system/internal/rules"
 	"github.com/imos/lacia-system/internal/schedule"
@@ -68,7 +69,7 @@ func launchPrompt(root string, now time.Time) (string, error) {
 	}
 	// The same note the server adds to scheduled jobs: today's date and
 	// what is out of the ordinary.
-	return chat.WithBehavior(b.String(), owner) + schedule.Situation(root, "memory/now.md", now), nil
+	return chat.WithBehavior(b.String(), owner) + schedule.Memory(root) + schedule.Situation(root, "memory/now.md", now), nil
 }
 
 type launchOptions struct {
@@ -227,7 +228,9 @@ func runLaunch(kind, name string, rest []string) error {
 		dir = root
 		env = append(env, "PWD="+root)
 	}
-	self, err := os.Executable()
+	// The launcher rather than this version, which a later update may
+	// remove while the conversation runs.
+	self, err := lastingSelf()
 	if err != nil {
 		self = ""
 	}
@@ -242,11 +245,26 @@ func runLaunch(kind, name string, rest []string) error {
 		env = append(env, "LACIA_BIN="+self, "PATH="+filepath.Dir(self)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	args, env := cli.Launch(agentcli.LaunchSpec{
-		Prefix: slices.Concat(profile.Command[1:], modelArgs(kind, choice)), Args: rest, Env: modelEnv(kind, choice, env), Prompt: prompt,
+		Prefix: profileLaunchArgs(profile, choice), Args: rest, Env: modelEnv(kind, choice, env), Prompt: prompt,
 		Root: root, Dir: dir, Self: self, Home: profile.ConfigDir,
-		Memory: options.memory, Yolo: yolo,
+		Memory: options.memory, Yolo: yolo, Excludes: mirrorLacias(),
 	})
 	return agent.Replace(args, profileEnv(profile, env))
+}
+
+func profileLaunchArgs(profile login.Profile, choice modelChoice) []string {
+	args := slices.Concat(profile.Command[1:], modelArgs(profile.Kind, choice))
+	if profile.Kind != agentcli.Codex {
+		return args
+	}
+	// Set both gates and the starting tier: a saved preference or a model's
+	// catalog default must not silently turn on a faster speed.
+	tier := "default"
+	if profile.Fast {
+		tier = "fast"
+	}
+	return append(args, "-c", fmt.Sprintf("features.fast_mode=%t", profile.Fast),
+		"-c", "features.ultrafast_mode=false", "-c", "service_tier="+tier)
 }
 
 // lastWins keeps the last value of each variable. The list is handed to
@@ -263,4 +281,24 @@ func lastWins(env []string) []string {
 	}
 	slices.Reverse(out)
 	return out
+}
+
+// mirrorLacias are the places of the lacias the file of the machine keeps
+// to be read only.
+func mirrorLacias() []string {
+	path := home.MachineSettings(os.Getenv)
+	if !fileExists(path) {
+		return nil
+	}
+	lacias, err := registeredLacias(path)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, l := range lacias {
+		if l.Mirror {
+			dirs = append(dirs, l.Root)
+		}
+	}
+	return dirs
 }

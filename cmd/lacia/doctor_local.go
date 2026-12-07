@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/imos/lacia-system/internal/localstorage"
@@ -23,7 +24,13 @@ func runDoctorLocal(args []string) error {
 	if err != nil {
 		return err
 	}
-	report, err := localstorage.Scan(dir, time.Now())
+	source := ""
+	if src := cloneSource(); src != "" {
+		if rel, err := filepath.Rel(dir, src); err == nil && filepath.IsLocal(rel) {
+			source = rel
+		}
+	}
+	report, err := localstorage.Scan(dir, source, time.Now())
 	if err != nil {
 		return fmt.Errorf("点検できませんでした: %w", err)
 	}
@@ -34,9 +41,12 @@ func runDoctorLocal(args []string) error {
 			return err
 		}
 	} else {
-		fmt.Printf("%sのlocal/: %dバイト（上限%g GiB）\n", report.Root, report.Bytes, report.LimitGiB)
+		fmt.Printf("%s: %dバイト（上限%g GiB）。そのうちlocal/は%dバイトです\n", report.Root, report.Bytes, report.LimitGiB, report.LocalBytes)
 		for _, entry := range report.Entries {
 			fmt.Printf("  %q: %d バイト（最終更新から %.1f 日）\n", entry.Name, entry.Bytes, entry.AgeDays)
+		}
+		for _, kept := range report.Kept {
+			fmt.Printf("片づけないもの: %s（%s）\n", kept.Path, kept.Reason)
 		}
 		if report.ExceedsLimit {
 			fmt.Println("読み取れた容量が上限を超えています。")

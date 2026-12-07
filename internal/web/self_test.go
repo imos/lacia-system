@@ -150,7 +150,7 @@ func TestSelfItemDates(t *testing.T) {
 	}
 }
 
-func TestSelfImprovementsAPI(t *testing.T) {
+func TestSelfImprovementsAreTold(t *testing.T) {
 	root := t.TempDir()
 	told := 0
 	keeper := &self.Keeper{Records: testDir(t, filepath.Join(root, "repo")), Name: "memory/self.md", State: testDir(t, filepath.Join(root, "state")), Label: "仕事モード",
@@ -181,16 +181,7 @@ func TestSelfImprovementsAPI(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := call("GET", "/api/self/improvements", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"K1"`) {
-		t.Fatalf("list = %d %s", rec.Code, rec.Body)
-	}
-	if rec := call("POST", "/api/self/improvements/K1", `{"outcome":"task","task":"T404"}`); rec.Code != http.StatusBadRequest {
-		t.Errorf("an unknown task = %d %s", rec.Code, rec.Body)
-	}
-	if rec := call("POST", "/api/self/improvements/K1", `{"outcome":"skipped","note":"願いごとでした。"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"outcome":"skipped"`) {
-		t.Errorf("skip = %d %s", rec.Code, rec.Body)
-	}
-	if rec := call("GET", "/self", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "書き留めのきっかけを作る") || !strings.Contains(rec.Body.String(), `class="item-date"`) || !strings.Contains(rec.Body.String(), "毎日02:30に書き留めを読み返し") {
+	if rec := call("GET", "/self", ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "書き留めのきっかけを作る") || !strings.Contains(rec.Body.String(), `class="item-date"`) || !strings.Contains(rec.Body.String(), "毎日02:30に書き留めを読み返し") {
 		t.Errorf("page = %d", rec.Code)
 	}
 }

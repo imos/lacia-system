@@ -2,13 +2,11 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
 
-	"github.com/imos/lacia-system/internal/effect/disk"
 	"github.com/imos/lacia-system/internal/home"
 )
 
@@ -19,7 +17,7 @@ var release string
 // runVersion tells the version and the commit the binary was built from.
 func runVersion(args []string) error {
 	if len(args) > 0 {
-		return fmt.Errorf("lacia versionは引数を取りません")
+		return runVersionCommand(args)
 	}
 	name := release
 	if name == "" {
@@ -59,15 +57,11 @@ func runConfig(args []string) error {
 		fmt.Println(c.value(rest[0]))
 		return nil
 	}
-	machine := *c.str("config")
-	if machine == "" {
-		machine = home.Settings(os.Getenv).New + "（ありません）"
-	}
 	recordsFile := filepath.Join(c.root, recordsConfig)
 	if !fileExists(recordsFile) {
 		recordsFile += "（ありません）"
 	}
-	fmt.Printf("端末の設定: %s\n記録の設定: %s\n道具の置き場所: %s\n\n", machine, recordsFile, home.Dir(os.Getenv))
+	fmt.Printf("%s記録の設定: %s\n道具の置き場所: %s\n\n", placesText(*c.str("config"), c.origin["config"], *c.str("profile"), c.origin["profile"]), recordsFile, home.Dir(os.Getenv))
 	fmt.Printf("会話の道具\n  %s\n\n夜の処理\n  %s\n  これは、いまのシェルのPATHでClaude CodeとCodexを探した結果です。サーバーは、サーバーのPATHで探します。\n", agentsSummary(c), nightSummary(c))
 	fmt.Print("\n値のあとのかっこは、その値を決めた場所です。かっこのない値は、指定がないときの値です。\n")
 	group := ""
@@ -85,42 +79,64 @@ func runConfig(args []string) error {
 		}
 		fmt.Printf("  %s = %s\n", s.name, value)
 	}
-	if moves := home.Moves(os.Getenv); len(moves) > 0 {
-		fmt.Printf("\n%s\n", oldPlacesText(moves))
-	}
 	return nil
 }
 
-func oldPlacesText(moves []string) string {
-	return "端末の設定を、以前のバージョンの置き場所から読んでいます。いまのままでも動きます。次のコマンドで、新しい置き場所（~/.lacia）へ移せます。\n  " + strings.Join(moves, "\n  ")
+// placesText tells which files of the machine are read, and whether each
+// lies in the new place (~/.config/lacia) or in the place so far
+// (~/.lacia/config). config is the file of the settings in use, if any.
+func placesText(config, configFrom, profile, profileFrom string) string {
+	var b strings.Builder
+	settings, logins := home.Settings(os.Getenv), home.Logins(os.Getenv)
+	if config == "" {
+		fmt.Fprintf(&b, "端末の設定: ありません（新しい場所は%s、これまでの場所は%sです）\n", settings.User, settings.Tools)
+	} else {
+		place := settings.Place(config)
+		if configFrom != "デフォルトの場所" && configFrom != "" {
+			place = configFrom
+		}
+		fmt.Fprintf(&b, "端末の設定: %s（%s）%s\n", config, place, linkedTo(config))
+	}
+	if path := logins.Path(); fileExists(path) {
+		place := logins.Place(path)
+		if os.Getenv("LACIA_CONFIG_DIR") != "" {
+			place = "環境変数LACIA_CONFIG_DIR"
+		}
+		fmt.Fprintf(&b, "ログインの一覧: %s（%s）%s\n", path, place, linkedTo(path))
+	} else {
+		fmt.Fprintf(&b, "ログインの一覧: ありません\n")
+	}
+	secrets, missing := filepath.Join(home.UserConfig(os.Getenv), "secrets"), ""
+	if !pathExists(secrets) {
+		missing = "（まだありません）"
+	}
+	if profile != "" {
+		fmt.Fprintf(&b, "秘密: %s、なければ%sから探します%s\n", filepath.Join(secrets, profile), secrets, missing)
+	} else {
+		fmt.Fprintf(&b, "秘密: %sから探します%s\n", secrets, missing)
+	}
+	switch src, err := sourceDir(); {
+	case err != nil:
+		fmt.Fprintf(&b, "本体のソース: %v\n", err)
+	case pathExists(src):
+		fmt.Fprintf(&b, "本体のソース: %s%s\n", src, linkedTo(src))
+	default:
+		fmt.Fprintf(&b, "本体のソース: ありません（リリースから入れた端末です）\n")
+	}
+	if profile != "" {
+		fmt.Fprintf(&b, "プロファイル: %s（%s）\n", profile, profileFrom)
+	}
+	return b.String()
 }
 
-// noticeOldPlaces tells once, on a terminal, that the settings of the
-// machine lie in the place of older versions. The conversations run lacia
-// without a terminal, and are not told.
-func noticeOldPlaces(args []string, out io.Writer, terminal bool) {
-	if !terminal || len(args) == 0 {
-		return
+// linkedTo names the file a path leads to through links, when it is
+// another, as the settings of a Mac reach ~/.lacia/config by ~/.config/lacia.
+func linkedTo(path string) string {
+	real, err := filepath.EvalSymlinks(path)
+	if abs, absErr := filepath.Abs(path); err != nil || absErr != nil || real == abs {
+		return ""
 	}
-	switch args[0] {
-	case "serve", "agent", "agents", "agents-exec", "config", "codex-login":
-		return
-	}
-	moves := home.Moves(os.Getenv)
-	if len(moves) == 0 {
-		return
-	}
-	// Told only if it can be remembered: a machine that cannot keep the
-	// mark would be told on every command.
-	tools, err := disk.OpenTools(home.Dir(os.Getenv))
-	if err != nil {
-		return
-	}
-	defer tools.Close()
-	if tools.CreateNew(filepath.Join("state", "old-places-told"), nil, 0o600) != nil {
-		return
-	}
-	fmt.Fprintln(out, oldPlacesText(moves)+"\n  この知らせは、1度だけ出します。lacia configでも読めます。")
+	return "。リンクの先は" + real + "です"
 }
 
 func isTerminal(f *os.File) bool {

@@ -12,8 +12,7 @@ import (
 // first saw it and on how many days, as "（11月20日から、6日）". Words such
 // as "for some days" said nothing a reader could check, and grew vaguer each
 // time an item was summed up. The rewrite writes the count; the server keeps
-// it honest: it never goes down, it grows by one a night at most, and the
-// first day stays. The count is not part of the text the lengths and the
+// it from going down. The count is not part of the text the lengths and the
 // sentences are counted on, like the day at the head of the item.
 var tallyMark = regexp.MustCompile(`（(\d{1,2})月(\d{1,2})日から、(\d+)日）$`)
 
@@ -85,85 +84,32 @@ func withoutTallies(doc string) string {
 // their end.
 func plain(doc string) string { return StripDates(withoutTallies(doc)) }
 
-// newTallyDays is how far back a new count may start: the materials of a
-// night reach back 72 hours at most.
-const newTallyDays = 3
-
-// checkTallies refuses a result whose counts do not follow from the ones
-// the rewrite was given: the previous version, and the shared part the other
-// profile sent. The other side does not count the shared part, so an item
-// there without a count says nothing about whether it may have one:
-//
-//   - An item whose text is unchanged keeps its count, or has it grown by
-//     one; one that had none in the previous version gets none.
-//   - Any other count must start on a day a count of the bases starts on,
-//     be no lower than the lowest count from that day, and no more than one
-//     over the highest from that day on. Items made one keep the earliest
-//     first day and the highest count.
-//   - A count from a day no base knows is a new one: one day, starting in
-//     the last few days.
-func checkTallies(next string, today time.Time, previous, peer string) error {
-	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
-	known := map[string]*tally{} // text -> its count, nil for none
-	var counts []tally
-	for i, base := range []string{previous, peer} {
-		for _, line := range strings.Split(base, "\n") {
-			_, _, body, ok := splitItem(line)
-			if !ok || body == "" {
-				continue
+// checkTallies refuses a result that drops or lowers a count the previous
+// version had on the same text. The rewrite writes the counts; the server
+// only keeps them from going backwards.
+func checkTallies(next string, today time.Time, previous string) error {
+	known := map[string]tally{}
+	for _, line := range strings.Split(previous, "\n") {
+		if _, _, body, ok := splitItem(line); ok {
+			if text, t, has := splitTally(body, today); has {
+				known[text] = t
 			}
-			text, t, has := splitTally(body, today)
-			if !has {
-				if _, seen := known[text]; !seen && i == 0 {
-					known[text] = nil
-				}
-				continue
-			}
-			known[text] = &t
-			counts = append(counts, t)
 		}
 	}
 	var problems []string
 	for _, line := range strings.Split(next, "\n") {
 		_, _, body, ok := splitItem(line)
-		if !ok || body == "" {
+		if !ok {
 			continue
 		}
 		text, t, has := splitTally(body, today)
-		short := clip(text, 30)
-		if before, seen := known[text]; seen {
-			switch {
-			case before == nil && has:
-				problems = append(problems, fmt.Sprintf("「%s」には、前の文書で日数がありません。日数のない項目に、日数を付けないでください", short))
-			case before != nil && !has:
-				problems = append(problems, fmt.Sprintf("「%s」の末尾の%sが消えています", short, before))
-			case before != nil && !t.first.Equal(before.first):
-				problems = append(problems, fmt.Sprintf("「%s」の最初の日が、%sから変わっています", short, before))
-			case before != nil && (t.days < before.days || t.days > before.days+1):
-				problems = append(problems, fmt.Sprintf("「%s」の日数が、%sから%d日になっています。日数は減らさず、増やすのは1晩に1日までです", short, before, t.days))
-			}
-			continue
-		}
-		if !has {
-			continue
-		}
-		low, high, from := 0, 0, false
-		for _, c := range counts {
-			if c.first.Equal(t.first) {
-				if !from || c.days < low {
-					low = c.days
-				}
-				from = true
-			}
-			if !c.first.Before(t.first) {
-				high = max(high, c.days)
-			}
-		}
+		before, seen := known[text]
 		switch {
-		case from && (t.days < low || t.days > high+1):
-			problems = append(problems, fmt.Sprintf("「%s」の%sは、前の文書の日数と合いません。日数は減らさず、増やすのは1晩に1日までです。1つにした項目には、いちばん早い最初の日と、いちばん大きい日数を残してください", short, t))
-		case !from && (t.days != 1 || t.first.After(today) || t.first.Before(today.AddDate(0, 0, -newTallyDays))):
-			problems = append(problems, fmt.Sprintf("「%s」の%sは、前の文書のどの項目の最初の日とも合いません。新しい項目は、今夜の材料で最初に見た日から、1日と書いてください", short, t))
+		case !seen:
+		case !has:
+			problems = append(problems, fmt.Sprintf("「%s」の末尾の%sが消えています", clip(text, 30), before))
+		case t.days < before.days:
+			problems = append(problems, fmt.Sprintf("「%s」の日数が、%sから%d日に減っています。日数は減らさないでください", clip(text, 30), before, t.days))
 		}
 	}
 	if len(problems) == 0 {
@@ -191,12 +137,43 @@ func mergedTally(bodies []string) (tally, bool) {
 	return out, found
 }
 
+// sameItem is how much of the shorter of two texts its pairs of characters
+// must share with the longer for the two to be taken as one item rewritten
+// a little. Short texts share their endings, such as 「です。」, with any
+// other: they must share sameItemPairs pairs as well.
+const (
+	sameItem      = 0.6
+	sameItemPairs = 20
+)
+
+// pairs returns the pairs of characters of a text.
+func pairs(s string) map[string]bool {
+	r := []rune(s)
+	out := map[string]bool{}
+	for i := 0; i+1 < len(r); i++ {
+		out[string(r[i:i+2])] = true
+	}
+	return out
+}
+
+func overlap(a, b map[string]bool) float64 {
+	n := 0
+	for p := range a {
+		if b[p] {
+			n++
+		}
+	}
+	if n < sameItemPairs {
+		return 0
+	}
+	return float64(n) / float64(min(len(a), len(b)))
+}
+
 // carryTallies gives the items of the shared part the other profile sent the
 // counts the same items have in core, the shared part here. The other side
 // does not count them, and the rewrite and the shortening must see the same
 // item with the same count on both sides. An item is the same where its text
-// is, or where it shares as many pairs of characters as recount asks of an
-// item rewritten between two nights.
+// is, or where it shares sameItem of its pairs of characters.
 func carryTallies(peer, core string) string {
 	type counted struct{ text, mark string }
 	var known []counted

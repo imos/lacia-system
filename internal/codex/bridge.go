@@ -50,7 +50,6 @@ type Config struct {
 	Env            []string // extra environment for Codex, as KEY=value
 	Sandbox        string   // Codex sandbox mode; empty keeps Codex's default
 	Threads        int      // main conversation plus sub-agents
-	DisabledApp    string   // an app reserved for a server-side tool
 	Ephemeral      bool     // do not keep the conversation
 	ReviewOnly     bool     // classify a message without operation tools
 
@@ -215,9 +214,6 @@ func (b *Bridge) connectLocked(ctx context.Context) error {
 			return err
 		}
 		config["mcp_servers"] = mcp
-	}
-	if b.cfg.DisabledApp != "" {
-		config["apps"] = map[string]any{b.cfg.DisabledApp: map[string]bool{"enabled": false}}
 	}
 	var ruleVersion rules.Revision
 	instructions := b.cfg.Instructions

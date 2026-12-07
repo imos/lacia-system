@@ -166,7 +166,6 @@ func TestServeStartsWithSharedProfiles(t *testing.T) {
 		"site = https://lacia.example.invalid",
 		"instructions-extra = " + workExtra,
 		"calendars = " + calendars,
-		"calendar = " + filepath.Join(work, "files", "snapshot.json"),
 		"places = " + string(places),
 		"notice-log = log/notices",
 		"peer = home",

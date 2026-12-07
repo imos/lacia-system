@@ -18,13 +18,9 @@ func runNotice(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	text := strings.Join(fs.Args(), " ")
-	if text == "-" || text == "" {
-		data, err := os.ReadFile("/dev/stdin")
-		if err != nil {
-			return err
-		}
-		text = string(data)
+	text, err := commandText(fs.Args())
+	if err != nil {
+		return err
 	}
 	if apiBase() == "" {
 		return errors.New(apiAddressHelp)
@@ -71,21 +67,6 @@ func runSelf(args []string) error {
 	}
 	if len(args) == 2 && args[0] == "tidy" {
 		return showTidyDay(args[1])
-	}
-	if args[0] == "improve" {
-		return runSelfImprove(args[1:])
-	}
-	if args[0] == "dates" && len(args) == 1 {
-		var out struct{ Changed bool }
-		if err := apiCall("POST", "/api/self/dates", nil, &out); err != nil {
-			return err
-		}
-		if out.Changed {
-			fmt.Println("項目に日付を付けました。本文は変えていません。")
-		} else {
-			fmt.Println("どの項目にも日付がありました。")
-		}
-		return nil
 	}
 	if args[0] != "sleep" {
 		return usageError("self")
@@ -148,62 +129,6 @@ func showTidyDay(day string) error {
 				fmt.Printf("- %s\n", item)
 			}
 		}
-	}
-	return nil
-}
-
-// runSelfImprove lists the candidates for mending the mechanism, or records
-// what the conversation made of one.
-func runSelfImprove(args []string) error {
-	if len(args) == 0 {
-		var got struct{ Improvements []self.Improvement }
-		if err := apiCall("GET", "/api/self/improvements", nil, &got); err != nil {
-			return err
-		}
-		if len(got.Improvements) == 0 {
-			fmt.Println("仕組みで直せそうなことの候補は、まだありません。")
-			return nil
-		}
-		for _, c := range got.Improvements {
-			state := "タスクにするか、まだ決まっていません"
-			switch c.Outcome {
-			case self.ImproveTask:
-				state = "タスク" + c.Task + "になりました"
-			case self.ImproveSkipped:
-				state = "見送りました。" + c.Note
-			}
-			fmt.Printf("- %s　%s　%s（%s）\n", c.ID, c.Day, c.Title, state)
-			if c.Outcome == "" {
-				for _, part := range []struct{ label, text string }{{"もとになった項目", c.Item}, {"仕組みで直せると考えた理由", c.Reason}, {"直し方の見当", c.Fix}} {
-					if part.text != "" {
-						fmt.Printf("    %s: %s\n", part.label, part.text)
-					}
-				}
-			}
-		}
-		return nil
-	}
-	usage := errors.New("使い方: lacia self improve、lacia self improve <候補のID> task <タスクのID>、lacia self improve <候補のID> skip \"理由\"")
-	if len(args) < 3 {
-		return usage
-	}
-	in := map[string]string{}
-	switch args[1] {
-	case "task":
-		in["outcome"], in["task"] = self.ImproveTask, args[2]
-	case "skip":
-		in["outcome"], in["note"] = self.ImproveSkipped, strings.Join(args[2:], " ")
-	default:
-		return usage
-	}
-	var got self.Improvement
-	if err := apiCall("POST", "/api/self/improvements/"+args[0], in, &got); err != nil {
-		return err
-	}
-	if got.Outcome == self.ImproveTask {
-		fmt.Fprintf(os.Stderr, "候補%sの対応をタスク%sで進めることを記録しました。\n", got.ID, got.Task)
-	} else {
-		fmt.Fprintf(os.Stderr, "候補%sを見送ったことを記録しました。\n", got.ID)
 	}
 	return nil
 }

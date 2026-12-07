@@ -144,24 +144,31 @@ type Line struct {
 // ReadEvents reads a log.jsonl. A line that is not JSON is kept with OK
 // false, so that nothing written is hidden.
 func ReadEvents(path string) ([]Line, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	var out []Line
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
-	for scanner.Scan() {
-		raw := scanner.Text()
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
+	err := ScanHistory(path, func(_ int, raw string) {
 		var e Event
 		err := json.Unmarshal([]byte(raw), &e)
 		out = append(out, Line{Raw: raw, Event: e, OK: err == nil})
+	})
+	return out, err
+}
+
+// ScanHistory calls fn with each line of a log.jsonl that is not blank, one
+// at a time, and with its number in the file, blank lines counted.
+func ScanHistory(path string, fn func(n int, raw string)) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
 	}
-	return out, scanner.Err()
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	for n := 1; scanner.Scan(); n++ {
+		if raw := scanner.Text(); strings.TrimSpace(raw) != "" {
+			fn(n, raw)
+		}
+	}
+	return scanner.Err()
 }
 
 // Format writes an event the way log.md showed it: "- 2026-11-24 09:15

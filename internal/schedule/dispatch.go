@@ -20,13 +20,15 @@ const (
 	WaitingConnection = "waiting_connection"
 	QueuedLocal       = "queued"
 	WaitingAuth       = "waiting_auth"
-	Reserved          = "reserved"
-	WaitingProfile    = "waiting_profile"
-	Executing         = "running"
-	Completed         = "completed"
-	Unknown           = "unknown"
-	Skipped           = "skipped"
-	Missed            = "missed"
+	// Reserved is a hand-over an older server kept until a child finished.
+	// It is settled as missed.
+	Reserved       = "reserved"
+	WaitingProfile = "waiting_profile"
+	Executing      = "running"
+	Completed      = "completed"
+	Unknown        = "unknown"
+	Skipped        = "skipped"
+	Missed         = "missed"
 )
 
 func privateSecret(path string) ([]byte, error) {
@@ -74,8 +76,7 @@ type Execution struct {
 	// for an occurrence of a scheduled job.
 	Request string `json:"request,omitempty"`
 	// OwnerInput is the original text vouched for by the chat server.
-	OwnerInput  string              `json:"owner_input,omitempty"`
-	Reservation *RequestReservation `json:"reservation,omitempty"`
+	OwnerInput string `json:"owner_input,omitempty"`
 
 	UnverifiedHandoffs []string `json:"unverified_handoffs,omitempty"`
 }
@@ -89,8 +90,6 @@ func (e Execution) DestinationLabel() string {
 
 func (e Execution) StatusLabel() string {
 	switch e.Status {
-	case Reserved:
-		return "調査担当の終了通知を待っています"
 	case Missed:
 		return "実行されませんでした"
 	case Skipped:
@@ -171,13 +170,7 @@ type StateFile struct {
 
 func (f StateFile) read() ([]byte, error) { return f.Dir.ReadFile(f.Name) }
 
-func (f StateFile) writeJSON(v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return f.Dir.WriteFile(f.Name, append(data, '\n'), 0o600)
-}
+func (f StateFile) writeJSON(v any) error { return f.Dir.WriteJSON(f.Name, v) }
 
 // update rolls memory back if persistence fails. No delivery precedes a durable write.
 var ErrDispatchPaused = errors.New("予約の状態の更新を止めています。あとで再試行してください")
@@ -233,11 +226,10 @@ const RequestExpiry = 24 * time.Hour
 // destination is the server that asks.
 var ErrServerDestination = errors.New("宛先はこのサーバーです。登録した端末の場所を指定してください。このサーバーでする作業は、いまの会話で進めてください")
 
-// OwnerInput carries only server-verified text. It is active while the
-// originating conversation is processing the chat request.
+// OwnerInput carries only server-verified text. It may be handed on after
+// the originating conversation has answered, once per chat entry.
 type OwnerInput struct {
-	Text   string
-	Active bool
+	Text string
 }
 
 // EnqueueRequest hands a request from the chat to a registered device. A
@@ -254,15 +246,12 @@ func (d *Dispatch) EnqueueRequest(id, requestID, value, profile, prompt string, 
 		return Execution{}, ErrServerDestination
 	}
 	if e, ok := d.data.Executions[id]; ok {
-		if e.Request != requestID || e.To != to.String() || e.Reservation != nil {
+		if e.Request != requestID || e.To != to.String() {
 			return Execution{}, errors.New("このIDは、別の依頼に使われています")
 		}
 		return e, nil
 	}
 	if owner.Text != "" {
-		if !owner.Active {
-			return Execution{}, errors.New("端末へ引き継ぐには、現在対応中の発言を指定してください")
-		}
 		for _, previous := range d.data.Executions {
 			if previous.Request == requestID {
 				return Execution{}, errors.New("この発言はすでに端末へ引き継がれています。同じIDで結果を確かめてください")
@@ -331,9 +320,6 @@ func (d *Dispatch) list(name string, activeRoutine bool) []Execution {
 			}
 		}
 		e.Claim = ""
-		if e.Reservation != nil && e.Started.IsZero() {
-			e.OwnerInput, e.Prompt = "", ""
-		}
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Queued.Before(out[j].Queued) })
@@ -631,8 +617,8 @@ func (d *Dispatch) overBeforeStart(e Execution, now time.Time) (status, reason s
 	switch {
 	case e.Status != Reserved && e.Status != WaitingConnection && e.Status != WaitingAuth:
 		return "", ""
-	case e.Reservation != nil:
-		return d.overReserved(e, now)
+	case e.Status == Reserved:
+		return Missed, "引き継ぎの予約はなくなったため、見送りました。"
 	case e.Request != "":
 		if now.Sub(e.Queued) >= RequestExpiry {
 			return Missed, "24時間たっても端末で始まらなかったため、見送りました。"

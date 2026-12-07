@@ -61,8 +61,6 @@ type serveConfig struct {
 	root     string
 	// Conversation settings can have an independent subagent default.
 	agentSettings map[string]login.AgentSetting
-	// stale is the machine's file read from the place of older versions.
-	stale bool
 }
 
 // loadServeConfig reads the command line, the file of the machine and the
@@ -75,6 +73,7 @@ func loadServeConfig(args []string) (*serveConfig, error) {
 	c.fs.Visit(func(f *flag.Flag) { c.origin[f.Name] = "コマンドライン" })
 	path, profile := c.str("config"), c.str("profile")
 	fileAgentSettings := map[string]fileAgentSetting{}
+	here := hereRecords(c.origin)
 	// A server names its file and its profile to the conversations it
 	// starts (LACIA_CONFIG, LACIA_PROFILE), so that lacia config and
 	// lacia-browse there read what the server reads.
@@ -83,14 +82,18 @@ func loadServeConfig(args []string) (*serveConfig, error) {
 		c.origin["config"] = "環境変数LACIA_CONFIG"
 	}
 	if machine := home.Settings(os.Getenv); *path == "" && fileExists(machine.Path()) {
-		*path, c.stale = machine.Path(), machine.Stale()
+		*path = machine.Path()
 		c.origin["config"] = "デフォルトの場所"
 	}
-	// LACIA_PROFILE also names the place of a server without profiles
-	// ("local"): it counts only when the file has a profile of that name.
-	if env := os.Getenv("LACIA_PROFILE"); *path != "" && *profile == "" && env != "" && configHasProfile(*path, env) {
-		*profile = env
-		c.origin["profile"] = "環境変数LACIA_PROFILE"
+	if *path != "" && *profile == "" {
+		name, from, err := chosenProfile(*path, here)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			*profile = name
+			c.origin["profile"] = from
+		}
 	}
 	if *path != "" {
 		profiles, err := configSource{path: *path, profile: *profile, origin: c.origin, agentSettings: fileAgentSettings}.apply(c.fs)
@@ -101,7 +104,15 @@ func loadServeConfig(args []string) (*serveConfig, error) {
 	} else if *profile != "" || *c.str("peer") != "" {
 		return nil, errors.New("--profileと--peerは、設定のファイルと一緒に使ってください")
 	}
-	root, err := findRoot(*c.str("root"))
+	named := *c.str("root")
+	switch {
+	case here != "":
+		named = here
+		c.origin["root"] = "いまいる場所"
+	case named != "" && c.origin["root"] != "コマンドライン" && !pathExists(resolvePath("", named)):
+		return nil, movedRecords(c.origin["root"], resolvePath("", named))
+	}
+	root, err := findRoot(named)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +133,7 @@ func loadServeConfig(args []string) (*serveConfig, error) {
 		return nil, err
 	}
 	if state := c.str("state"); *state == "" {
-		*state = home.State(os.Getenv)
+		*state = filepath.Join(home.Runtime(os.Getenv, root), "state")
 	}
 	if at := c.str("self-at"); *at == "" && c.origin["self-at"] == "" {
 		*at = nightAt
@@ -133,19 +144,92 @@ func loadServeConfig(args []string) (*serveConfig, error) {
 	return c, nil
 }
 
-// configHasProfile reports whether the file has a section [profile].
-func configHasProfile(path, profile string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
+// hereRecords is the lacia the command runs in, which wins over the root
+// the file of the machine names, so that lacia used in another lacia works
+// on that one. It is "" when the command line names the records, the
+// profile or the file of the settings, as a server's does, or LACIA_TASKS
+// names the records, as a conversation's does: a conversation keeps to the
+// lacia it was started for.
+func hereRecords(origin map[string]string) string {
+	if origin["root"] != "" || origin["profile"] != "" || origin["config"] != "" || os.Getenv("LACIA_TASKS") != "" {
+		return ""
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") && strings.TrimSpace(line[1:len(line)-1]) == profile {
-			return true
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	root, _ := enclosingRecords(wd)
+	return root
+}
+
+// movedRecords tells that the records a setting names are gone, and how to
+// name their new place.
+func movedRecords(from, root string) error {
+	return fmt.Errorf("%sに書いた記録の場所（%s）が見つかりません。レイシアを移した場合は、新しい場所でlacia hereを実行してください。記録の中では、そのままlaciaを使えます", from, root)
+}
+
+// registeredLacias reads the lacias that the file at path names
+// (home.Lacias), after checking the file as the server reads it.
+func registeredLacias(path string) ([]home.Lacia, error) {
+	if _, err := (configSource{path: path, only: "root"}).apply(serveOptions().fs); err != nil {
+		return nil, err
+	}
+	return home.Lacias(os.Getenv, path), nil
+}
+
+// chosenProfile is the profile of the file that a command run without
+// --profile uses, and what chose it. A command run in a lacia that one
+// profile alone of the file names (here) uses that profile, unless the one
+// chosen otherwise names the same lacia. Otherwise it is LACIA_PROFILE,
+// when the file has a profile of that name, or else the profile the common
+// part of the file names as default. LACIA_PROFILE also names the place of
+// a server without profiles ("local"), so a name the file lacks is passed
+// over.
+func chosenProfile(path, here string) (name, from string, err error) {
+	name, from, err = namedProfile(path)
+	if err != nil || here == "" {
+		return name, from, err
+	}
+	lacias, err := registeredLacias(path)
+	if err != nil {
+		return "", "", err
+	}
+	var at []string
+	for _, l := range lacias {
+		if l.Name == name && home.SamePlace(l.Root, here) {
+			return name, from, nil
+		}
+		if l.Name != "" && home.SamePlace(l.Root, here) {
+			at = append(at, l.Name)
 		}
 	}
-	return false
+	if len(at) == 1 {
+		return at[0], "いまいる場所", nil
+	}
+	return name, from, nil
+}
+
+func namedProfile(path string) (name, from string, err error) {
+	o := serveOptions()
+	profiles, err := configSource{path: path, only: "default"}.apply(o.fs)
+	if err != nil {
+		return "", "", err
+	}
+	for section, values := range profiles {
+		if _, ok := values["default"]; ok {
+			return "", "", fmt.Errorf("%sの[%s]にdefaultがあります。defaultは、最初の[プロファイルの名前]より上の、共通の部分に書いてください", path, section)
+		}
+	}
+	if env := os.Getenv("LACIA_PROFILE"); env != "" && profiles[env] != nil {
+		return env, "環境変数LACIA_PROFILE", nil
+	}
+	if def := *o.str("default"); def != "" {
+		if profiles[def] == nil {
+			return "", "", fmt.Errorf("%sのdefaultに書いたプロファイル「%s」がありません", path, def)
+		}
+		return def, "端末の設定のdefault", nil
+	}
+	return "", "", nil
 }
 
 var serveAgentOptions = []struct {

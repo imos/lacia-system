@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/imos/lacia-system/internal/caller"
 	"github.com/imos/lacia-system/internal/effect/network"
 	"github.com/imos/lacia-system/internal/effect/program"
+	"github.com/imos/lacia-system/internal/home"
 	"github.com/imos/lacia-system/internal/task"
 )
 
@@ -38,6 +40,11 @@ type apiClient string
 
 // apiForRoot routes operations based on the repository they will affect.
 func apiForRoot(root string) apiClient {
+	// A mirror is read from its files: no server here holds it, and the
+	// commands that write it are refused (home.MirrorRefusal).
+	if root != "" && slices.ContainsFunc(mirrorLacias(), func(dir string) bool { return home.SamePlace(dir, root) }) {
+		return ""
+	}
 	if base := strings.TrimRight(os.Getenv("LACIA_API"), "/"); base != "" {
 		return apiClient(base)
 	}

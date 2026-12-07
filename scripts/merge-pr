@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Merges a pull request only when every check GitHub reports for it passed,
+# and only onto the head commit those checks were read for.
+#
+#   scripts/merge-pr <pull request URL> [gh pr merge flags]
+#
+# The flags default to --squash. The script stops with a non-zero status,
+# merging nothing, when the head or the checks cannot be read, when there
+# is no check, when any check is not "pass" (fail, pending, cancel,
+# skipping), or when the head moved after the checks were read. Whether
+# every check that should run is in the list is not something it can tell.
+set -u
+
+if [ $# -lt 1 ]; then
+  echo "使い方: scripts/merge-pr <プルリクエストのURL> [gh pr mergeの引数（省くと--squash）]" >&2
+  exit 2
+fi
+pr=$1
+shift
+if [ $# -eq 0 ]; then
+  set -- --squash
+fi
+
+head_of() {
+  gh pr view "$pr" --json headRefOid --jq '.headRefOid'
+}
+
+if ! checked_head=$(head_of) || [ -z "$checked_head" ]; then
+  echo "先頭のコミットを読めませんでした。取り込みません。" >&2
+  exit 1
+fi
+# --required is left out on purpose: every reported check has to pass.
+if ! all_pass=$(gh pr checks "$pr" --json bucket --jq 'length > 0 and all(.[]; .bucket == "pass")'); then
+  echo "CIの結果を読めませんでした。終わっていないCIがあるときも、ここで止まります。取り込みません。" >&2
+  exit 1
+fi
+if [ "$all_pass" != true ]; then
+  echo "CIの結果が0件か、成功（pass）でない結果があります。取り込みません。" >&2
+  gh pr checks "$pr" >&2
+  exit 1
+fi
+echo "先頭のコミット${checked_head}のCIは、すべて成功しています。"
+gh pr checks "$pr"
+
+if ! current_head=$(head_of) || [ "$current_head" != "$checked_head" ]; then
+  echo "CIを読んだあとに、先頭のコミットが変わりました。もう1度実行してください。取り込みません。" >&2
+  exit 1
+fi
+# --match-head-commit refuses the merge if the head moves after this point.
+exec gh pr merge "$pr" "$@" --match-head-commit "$checked_head"
