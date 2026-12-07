@@ -226,10 +226,11 @@ func (b *Bot) fetchImage(ctx context.Context, ref ImageRef) ([]byte, string, err
 func (b *Bot) imagesName() string { return b.cfg.StateName + ".incoming-images" }
 
 // privateImages reports whether the images directory is a directory of its
-// own, not a link, that only lacia's user may read.
+// own, not a link, that only lacia's user may read. On a volume that maps
+// every user to nobody, a directory of nobody counts as lacia's.
 func (b *Bot) privateImages(root string) bool {
 	info, err := b.cfg.State.Lstat(root)
-	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && disk.Private(filepath.Join(b.cfg.State.Path(), root)) == nil
+	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && disk.PrivateOrNobody(filepath.Join(b.cfg.State.Path(), root)) == nil
 }
 
 // cleanIncomingImages removes only this bot's previous per-turn directories.

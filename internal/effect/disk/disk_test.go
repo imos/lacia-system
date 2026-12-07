@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -475,5 +476,26 @@ func TestTempDirNames(t *testing.T) {
 	}
 	if err := RemoveTempDir(filepath.Join(path, "inner")); err == nil {
 		t.Error("RemoveTempDir removed a directory deeper than the temporary directory")
+	}
+}
+
+func TestWriteJSON(t *testing.T) {
+	path := t.TempDir()
+	d, err := OpenRecords(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.WriteJSON("s/state.json", map[string][]int{"a": {1}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(path, "s", "state.json")); got != "{\n  \"a\": [\n    1\n  ]\n}\n" {
+		t.Errorf("state.json = %q", got)
+	}
+	if info, err := os.Stat(filepath.Join(path, "s", "state.json")); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, %v", info.Mode(), err)
+	}
+	if err := d.WriteJSON("s/state.json", func() {}); err == nil || read(t, filepath.Join(path, "s", "state.json")) == "" {
+		t.Errorf("a value JSON cannot hold must fail and keep the file: %v", err)
 	}
 }

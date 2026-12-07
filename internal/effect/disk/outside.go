@@ -24,7 +24,14 @@ import (
 //     (OpenNotifierState);
 //   - the directory the owner names for lacia shims (OpenShimsDir);
 //   - the directory of the socket that lacia agents listens on, named by
-//     LACIA_AGENTS_SOCKET (PrepareAgentsSocket).
+//     LACIA_AGENTS_SOCKET (PrepareAgentsSocket);
+//   - the versions of the binary under ~/.local/state/lacia (OpenVersions),
+//     and the launcher in ~/.local/bin (OpenCommands);
+//   - the directory of the file of the machine's settings, ~/.config/lacia
+//     or where the owner placed it (OpenMachineSettings);
+//   - the home of the user, in which lacia layout migrate moves the lacias
+//     and the files of the tool to their places and leaves links behind
+//     (OpenHome).
 
 // InstallLaunchAgent writes ~/Library/LaunchAgents/<label>.plist.
 func InstallLaunchAgent(label string, plist []byte) error {
@@ -128,6 +135,41 @@ func LinkCommand(name, target string) error {
 		dir.root.Remove(tmp)
 	}
 	return dir.fail("link", name, err)
+}
+
+// OpenCommands opens ~/.local/bin, where the launcher lies as the command
+// lacia, making it when missing.
+func OpenCommands() (*Dir, error) { return homeDir(".local/bin", 0o755) }
+
+// OpenVersions opens the directory of the versions of the binary
+// (home.Versions), making it when missing.
+func OpenVersions(path string) (*Dir, error) {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return nil, err
+	}
+	return open(path, 0o755)
+}
+
+// OpenMachineSettings opens the directory that holds the file of the
+// machine's settings, ~/.config/lacia or ~/.lacia/config (home.Settings),
+// making it when missing; only the owner may read it, as the secrets lie
+// there too.
+func OpenMachineSettings(file string) (*Dir, error) {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return nil, err
+	}
+	return open(filepath.Dir(file), 0o700)
+}
+
+// OpenHome opens the home of the user for lacia layout migrate, which
+// renames what it moves within the home, and leaves links at the old
+// places.
+func OpenHome() (*Dir, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	return open(home, 0o700)
 }
 
 // UnlinkCommand removes ~/.local/bin/<name> only when it is a link: a file

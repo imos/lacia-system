@@ -1,12 +1,8 @@
 package self
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
-	"time"
 )
 
 // An item of the document is one list line. It starts with the day its
@@ -49,15 +45,6 @@ func itemDates(doc string) map[string]string {
 	return out
 }
 
-func undated(doc string) bool {
-	for _, line := range strings.Split(doc, "\n") {
-		if _, day, _, ok := splitItem(line); ok && day == "" {
-			return true
-		}
-	}
-	return false
-}
-
 // stamp writes a day on every item of doc: the one kept for the same text
 // in any of the sources, the older where several know it, and otherwise
 // today. Whatever day the text itself carried is dropped, so that the model
@@ -82,102 +69,6 @@ func stamp(doc, today string, sources ...string) string {
 			day = today
 		}
 		lines[i] = mark + "[" + day + "] " + body
-	}
-	return strings.Join(lines, "\n")
-}
-
-// backdate gives the items of a document from before the days were kept
-// the day they last changed, as far as the nightly versions tell: the
-// oldest version of the unbroken run, counted back from the newest, that
-// carries the same text. An item no version knows gets today.
-func (k *Keeper) backdate(doc, today string) string {
-	if !undated(doc) {
-		return doc
-	}
-	paths, _ := filepath.Glob(filepath.Join(k.State.Path(), "versions", "*.md"))
-	sort.Sort(sort.Reverse(sort.StringSlice(paths)))
-	since := map[string]string{} // text -> oldest day of its run so far
-	broken := map[string]bool{}  // texts whose run has ended
-	wanted := map[string]bool{}
-	for _, line := range strings.Split(doc, "\n") {
-		if _, day, body, ok := splitItem(line); ok && day == "" {
-			wanted[body] = true
-		}
-	}
-	for _, p := range paths {
-		day := strings.TrimSuffix(filepath.Base(p), ".md")
-		if _, err := time.Parse(time.DateOnly, day); err != nil || day > today {
-			continue
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		has := map[string]bool{}
-		for _, line := range strings.Split(string(data), "\n") {
-			if _, _, body, ok := splitItem(line); ok {
-				has[body] = true
-			}
-		}
-		for body := range wanted {
-			if broken[body] {
-				continue
-			}
-			if has[body] {
-				since[body] = day
-			} else {
-				broken[body] = true
-			}
-		}
-	}
-	lines := strings.Split(doc, "\n")
-	for i, line := range lines {
-		mark, day, body, ok := splitItem(line)
-		if !ok || day != "" {
-			continue
-		}
-		if day = since[body]; day == "" {
-			day = today
-		}
-		lines[i] = mark + "[" + day + "] " + body
-	}
-	return strings.Join(lines, "\n")
-}
-
-// Date gives the items of a document from before the days were kept their
-// days now, without waiting for the next night. It reports whether anything
-// changed. The text of the items stays as it is.
-func (k *Keeper) Date() (bool, error) {
-	k.run.Lock()
-	defer k.run.Unlock()
-	doc := strings.TrimSpace(k.Document())
-	if doc == "" || !undated(doc) {
-		return false, nil
-	}
-	next := k.backdate(doc, k.now().In(k.Zone()).Format(time.DateOnly))
-	if err := k.Records.WriteFileNoSync(k.Name, []byte(next+"\n"), 0o644); err != nil {
-		return false, err
-	}
-	night := Night{At: k.now(), Accepted: true, Summary: "項目に、中身が最後に変わった日を付けました。本文は変えていません。"}
-	k.record(night)
-	if k.Saved != nil {
-		k.Saved(night)
-	}
-	return true, nil
-}
-
-// carryDates gives the undated items of doc the day the same text has in
-// from. Items unknown there stay undated, for backdate to settle.
-func carryDates(doc, from string) string {
-	if !undated(doc) {
-		return doc
-	}
-	known := itemDates(from)
-	lines := strings.Split(doc, "\n")
-	for i, line := range lines {
-		if mark, day, body, ok := splitItem(line); ok && day == "" && known[body] != "" {
-			lines[i] = mark + "[" + known[body] + "] " + body
-		}
 	}
 	return strings.Join(lines, "\n")
 }

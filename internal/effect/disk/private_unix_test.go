@@ -43,3 +43,37 @@ func TestPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateOrNobody(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("changing file ownership requires root")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, nobodyUID, nobodyUID); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrivateOrNobody(dir); err != nil {
+		t.Fatalf("private directory owned by nobody: %v", err)
+	}
+	if err := Private(dir); !errors.Is(err, errNotPrivate) {
+		t.Fatalf("strict check must reject a directory with a different owner: %v", err)
+	}
+	if err := os.Chmod(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrivateOrNobody(dir); !errors.Is(err, errNotPrivate) {
+		t.Fatalf("directory accessible to its group must be rejected: %v", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, 1234, 1234); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrivateOrNobody(dir); !errors.Is(err, errNotPrivate) {
+		t.Fatalf("directory owned by a different account must be rejected: %v", err)
+	}
+}

@@ -52,13 +52,9 @@ func runHandoff(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	text := strings.Join(fs.Args(), " ")
-	if text == "-" || text == "" {
-		data, err := os.ReadFile("/dev/stdin")
-		if err != nil {
-			return err
-		}
-		text = string(data)
+	text, err := commandText(fs.Args())
+	if err != nil {
+		return err
 	}
 	if *id == "" {
 		buf := make([]byte, 4)

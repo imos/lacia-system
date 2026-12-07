@@ -139,9 +139,16 @@ func (s *Server) routineOrigins(tasks []task.Task, jobs []schedule.Job) map[stri
 	if len(open) == 0 {
 		return origins
 	}
+	for _, t := range open {
+		if t.RoutineOf != "" {
+			origins[t.ID] = append(origins[t.ID], t.RoutineOf)
+		}
+	}
 	for _, job := range jobs {
 		for _, t := range s.routineHandoffs(job.ID, schedule.Months(s.Store.Root(), job.ID), open) {
-			origins[t.ID] = append(origins[t.ID], job.ID)
+			if t.RoutineOf != job.ID {
+				origins[t.ID] = append(origins[t.ID], job.ID)
+			}
 		}
 	}
 	for _, ids := range origins {

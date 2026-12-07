@@ -1,13 +1,5 @@
 package request
 
-import "strings"
-
-const TaskCloseout = "依頼後のタスクの見直し"
-
-func (r Request) IsTaskCloseout() bool {
-	return r.Kind == System && r.Source == TaskCloseout && strings.HasPrefix(r.ID, "closeout-") && r.ParentID != ""
-}
-
 // CompletedTaskRequest identifies the ordinary request whose whole result
 // just arrived. A start or a progress notice does not end the request.
 func (q *Queue) CompletedTaskRequest(result Request) (Request, bool) {
@@ -45,22 +37,4 @@ func (q *Queue) LatestTaskRequest(original Request) bool {
 		}
 	}
 	return true
-}
-
-// MarkTaskCloseout keeps a completed check from being applied again after
-// a restart. If the task change already happened, the history also identifies it.
-func (q *Queue) MarkTaskCloseout(id string) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	r := q.items[id]
-	if r == nil || !r.IsTaskCloseout() || r.TaskCloseoutHandled {
-		return nil
-	}
-	next := *r
-	next.TaskCloseoutHandled = true
-	if err := q.save(&next); err != nil {
-		return err
-	}
-	*r = next
-	return nil
 }

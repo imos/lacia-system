@@ -35,8 +35,14 @@ func prepareBinaryUpdate(context.Context, *disk.Dir, string) (func(replaced bool
 
 func trialFlags(*flag.FlagSet, *setupOptions) {}
 
-// putOnPath links the binary from ~/.local/bin, which the shell finds.
-func putOnPath(bin string) (func(), error) { return func() {}, disk.LinkCommand("lacia", bin) }
+// putOnPath links the binary from ~/.local/bin, which the shell finds,
+// unless the launcher lies there.
+func putOnPath(bin string, launcher bool) (func(), error) {
+	if launcher {
+		return func() {}, nil
+	}
+	return func() {}, disk.LinkCommand("lacia", bin)
+}
 
 // updateTrial leaves lacia update to the install script or the clone.
 func updateTrial(context.Context, *disk.Dir) (bool, error) { return false, nil }
@@ -74,3 +80,6 @@ func replaceBinary(tools *disk.Dir, self string) error {
 }
 
 func checkUninstall(string) error { return nil }
+
+// layoutRefused is why lacia layout migrate does not run here, or "".
+const layoutRefused = ""

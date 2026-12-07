@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,17 +139,28 @@ func TestDailyPackRequiresReviewForSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unchanged := *base
+	unchanged.Commit = strings.Repeat("d", 40)
+	checkUnchanged := func(state orgpack.State) {
+		t.Helper()
+		res, err := sc.applyDailyPack(context.Background(), store, state, &unchanged, noFetch)
+		if err != nil || !res.Nothing || len(res.Matters) != 0 || !slices.Equal(res.Resolved, []string{"check", "update"}) {
+			t.Fatalf("new commit outside the pack: %+v, %v", res, err)
+		}
+		saved, err := store.Load()
+		if err != nil || saved.Current == nil || saved.Current.Commit != base.Commit {
+			t.Fatalf("the applied snapshot changed: %+v, %v", saved.Current, err)
+		}
+	}
+	checkUnchanged(current)
 	next := *base
 	next.Commit = strings.Repeat("b", 40)
 	next.Files = map[string]string{"rules/local.md": "新しい文書"}
-	if res, err := sc.applyDailyPack(context.Background(), store, current, &next, noFetch); err != nil || len(res.Matters) != 1 || res.Matters[0].Revision != next.Commit {
-		t.Fatalf("default should ask before applying: %+v, %v", res, err)
+	rewritten := func(context.Context, orgpack.Source, string, string) (bool, error) { return false, nil }
+	if res, err := sc.applyDailyPack(context.Background(), store, current, &next, rewritten); err != nil || len(res.Matters) != 1 || res.Matters[0].Revision != next.Commit {
+		t.Fatalf("a history that does not follow should ask before applying: %+v, %v", res, err)
 	}
-	current, err = store.SetAuto(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := next
+	settings := unchanged
 	settings.Manifest.Setup.GoogleCalendarOAuth = orgpack.OAuthReference{Path: "auth/calendar.json", Commit: strings.Repeat("c", 40)}
 	if res, err := sc.applyDailyPack(context.Background(), store, current, &settings, noFetch); err != nil || len(res.Matters) != 1 || !strings.Contains(res.Matters[0].Summary, "Google Calendar") {
 		t.Fatalf("settings changes should ask: %+v, %v", res, err)

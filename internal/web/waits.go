@@ -89,8 +89,7 @@ func (s *Server) apiWaitDestination(w http.ResponseWriter, r *http.Request) {
 // apiAddWait registers a wait and sets the task aside as "waiting".
 func (s *Server) apiAddWait(w http.ResponseWriter, r *http.Request) {
 	var in waitIn
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	t, err := s.Store.Get(in.Task)
@@ -184,8 +183,7 @@ func (s *Server) apiUpdateWait(w http.ResponseWriter, r *http.Request) {
 		Ack, Cancel             bool
 		Progress                []wait.Notice
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, 400, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	id := r.PathValue("id")
@@ -286,7 +284,7 @@ func (s *Server) ensureHandover(item wait.Wait) {
 	if item.Then != "" {
 		then += "\n\n" + item.Then
 	}
-	h, added, err := s.Handovers.Add(handover.Handover{TaskID: item.TaskID, WaitID: item.ID, Created: item.Resolved, Next: item.Next, Then: then, From: item.From, FromKey: item.FromKey})
+	h, added, err := s.storeHandover(handover.Handover{TaskID: item.TaskID, WaitID: item.ID, Created: item.Resolved, Next: item.Next, Then: then, From: item.From, FromKey: item.FromKey})
 	if err != nil {
 		slog.Error("create wait handover", "wait", item.ID, "error", err)
 		return

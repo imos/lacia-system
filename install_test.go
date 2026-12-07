@@ -123,6 +123,13 @@ func TestInstallFromRelease(t *testing.T) {
 		}
 		builds[version], _ = os.ReadFile(out)
 	}
+	// The release carries the launcher, which becomes ~/.local/bin/lacia.
+	launcherAsset := strings.Replace(asset, "lacia-", "lacia-launcher-", 1)
+	launcherOut := filepath.Join(t.TempDir(), launcherAsset)
+	if b, err := exec.Command("go", "build", "-o", launcherOut, "./cmd/lacia-launcher").CombinedOutput(); err != nil {
+		t.Fatalf("go build of the launcher: %v\n%s", err, b)
+	}
+	launcherBuild, _ := os.ReadFile(launcherOut)
 	current, broken := "v0.0.1-test", false
 	release := http.NewServeMux()
 	body, err := os.ReadFile(script)
@@ -138,9 +145,10 @@ func TestInstallFromRelease(t *testing.T) {
 		if broken {
 			sum = sha256.Sum256(nil)
 		}
-		fmt.Fprintf(w, "%x  %s\n", sum, asset)
+		fmt.Fprintf(w, "%x  %s\n%x  %s\n", sum, asset, sha256.Sum256(launcherBuild), launcherAsset)
 	})
 	release.HandleFunc("/download/"+asset, func(w http.ResponseWriter, _ *http.Request) { w.Write(builds[current]) })
+	release.HandleFunc("/download/"+launcherAsset, func(w http.ResponseWriter, _ *http.Request) { w.Write(launcherBuild) })
 	server := httptest.NewServer(release)
 	defer server.Close()
 
@@ -182,20 +190,56 @@ func TestInstallFromRelease(t *testing.T) {
 	} else {
 		t.Logf("the first install:\n%s", out)
 	}
-	installed := filepath.Join(home, ".lacia", "bin", "lacia")
+	// A new machine is set up in the places of docs/design/settings.md:
+	// the copy for what calls the old path lies beside the versions.
+	installed := filepath.Join(home, ".local", "state", "lacia", "bin", "lacia")
+	if _, err := os.Lstat(filepath.Join(home, ".lacia")); err == nil {
+		t.Error("the first install made ~/.lacia")
+	}
+	for _, path := range []string{filepath.Join(home, ".config", "lacia", "lacia.conf"), filepath.Join(records, "local", "runtime")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the first install did not make %s: %v", path, err)
+		}
+	}
+	launcher := filepath.Join(home, ".local", "bin", "lacia")
 	if runtime.GOOS == "windows" {
 		installed += ".exe"
+		launcher += ".exe"
 	}
-	if out, err := run(installed, "task", "show", "--root", records, "T1000"); err != nil {
-		t.Fatalf("the first task: %v\n%s", err, out)
+	if out, err := run(launcher, "task", "show", "--root", records, "T1000"); err != nil {
+		t.Fatalf("the first task through the launcher: %v\n%s", err, out)
+	}
+	if out, err := run(launcher, "--launcher-status"); err != nil || !strings.Contains(out, "使うバージョン: v0.0.1-test-") {
+		t.Errorf("the launcher after the first install: %v\n%s", err, out)
 	}
 
 	current = "v0.0.2-test"
-	if out, err := run(installed, "update"); err != nil {
+	if out, err := run(launcher, "update"); err != nil {
 		t.Fatalf("lacia update: %v\n%s", err, out)
 	}
-	if out, _ := run(installed, "version"); !strings.Contains(out, "v0.0.2-test") {
-		t.Errorf("lacia version after the update:\n%s", out)
+	for _, binary := range []string{installed, launcher} {
+		if out, _ := run(binary, "version"); !strings.Contains(out, "v0.0.2-test") {
+			t.Errorf("lacia version of %s after the update:\n%s", binary, out)
+		}
+	}
+	if out, err := run(launcher, "--launcher-status"); err != nil || !strings.Contains(out, "使うバージョン: v0.0.2-test-") || !strings.Contains(out, "1つ前のバージョン: v0.0.1-test-") {
+		t.Errorf("the launcher after the update: %v\n%s", err, out)
+	}
+	// Going back by hand moves both the launcher and the copy the server
+	// started at login runs; going forward again does the same.
+	if out, err := run(launcher, "version", "use", "--previous"); err != nil {
+		t.Errorf("lacia version use --previous: %v\n%s", err, out)
+	}
+	for _, binary := range []string{installed, launcher} {
+		if out, _ := run(binary, "version"); !strings.Contains(out, "v0.0.1-test") {
+			t.Errorf("lacia version of %s after going back:\n%s", binary, out)
+		}
+	}
+	if out, err := run(launcher, "version", "use", "--previous"); err != nil {
+		t.Errorf("lacia version use --previous again: %v\n%s", err, out)
+	}
+	if out, _ := run(launcher, "version"); !strings.Contains(out, "v0.0.2-test") {
+		t.Errorf("lacia version after going forward:\n%s", out)
 	}
 	if out, err := line(); err != nil {
 		t.Errorf("the line again on a machine set up: %v\n%s", err, out)

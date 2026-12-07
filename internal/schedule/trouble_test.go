@@ -15,12 +15,12 @@ func TestTroubles(t *testing.T) {
 	write := func(id, content string) {
 		putDefinition(t, root, "areas/work/routines/"+id+"/routine.md", "---\nid: "+id+"\n"+strings.TrimPrefix(content, "---\n"))
 	}
-	write("S1001", "---\ndaily: \"09:00\"\n---\n\n確認します。\n")
-	write("S1002", "---\ntitle: 失敗が続く確認\ndaily: \"09:00\"\n---\n\n確認します。\n")
-	write("S1003", "---\ndaily: \"09:00\"\n---\n\n確認します。\n")
-	write("S1004", "---\ndaily: \"09:00\"\n---\n\n確認します。\n")
-	write("S1005", "---\nevery: 7m\n---\n\n割り切れない間隔。\n")
-	write("S1006", "---\ndaily: \"09:00\"\nenabled: false\n---\n\n止めてあります。\n")
+	write("S1001", "---\nschedule: \"every day 09:00\"\n---\n\n確認します。\n")
+	write("S1002", "---\ntitle: 失敗が続く確認\nschedule: \"every day 09:00\"\n---\n\n確認します。\n")
+	write("S1003", "---\nschedule: \"every day 09:00\"\n---\n\n確認します。\n")
+	write("S1004", "---\nschedule: \"every day 09:00\"\n---\n\n確認します。\n")
+	write("S1005", "---\nschedule: every 7 minutes synchronized\n---\n\n割り切れない間隔。\n")
+	write("S1006", "---\nschedule: \"every day 09:00\"\nenabled: false\n---\n\n止めてあります。\n")
 	log := &RunLog{Root: root, State: stateFile(t, filepath.Join(t.TempDir(), "runs.json"))}
 	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.UTC) }
 	record := func(name, outcome string, days ...int) {

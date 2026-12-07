@@ -5,10 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
-
-	"github.com/imos/lacia-system/internal/effect/program"
 )
 
 // runOpen opens the home page of the web, or the page of a task, in the
@@ -52,21 +49,4 @@ func runRoot(args []string) error {
 	}
 	fmt.Println(root)
 	return nil
-}
-
-// runShell becomes the owner's shell in the records. When it ends, the
-// shell lacia was run from is still where it was.
-func runShell(args []string) error {
-	if len(args) > 0 {
-		return usageError("shell")
-	}
-	root, err := findRoot("")
-	if err != nil {
-		return err
-	}
-	if err := os.Chdir(root); err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "記録の場所（%s）で、シェルを開きます。exitで、元の場所に戻ります。\n", root)
-	return program.Shell().Replace(nil, lastWins(append(os.Environ(), "PWD="+root)))
 }

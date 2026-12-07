@@ -17,6 +17,9 @@ type Detail struct {
 	Routine        bool            `json:",omitempty"`
 	Title          string          `json:",omitempty"`
 	RoutineMatters []RoutineMatter `json:",omitempty"`
+	// RoutineOf is set for the own task of a routine, which gathers what
+	// its runs find like the task of a routine does.
+	RoutineOf string `json:",omitempty"`
 }
 
 func (s *Store) Detail(t Task) (Detail, error) {
@@ -28,6 +31,9 @@ func (s *Store) Detail(t Task) (Detail, error) {
 	detail := Detail{Dir: t.Dir, Markdown: string(data), Children: s.Children(t.ID)}
 	if t.Routine {
 		detail.Routine, detail.Title = true, t.Title
+	}
+	detail.RoutineOf = t.RoutineOf
+	if t.Routine || t.RoutineOf != "" {
 		doc, err := ParseDoc(detail.Markdown)
 		if err != nil {
 			return Detail{}, err

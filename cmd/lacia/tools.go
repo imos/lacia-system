@@ -3,12 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -99,82 +97,6 @@ func lastLines(text string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " / ")
-}
-
-// runTools shows the tools, and installs them.
-//
-//	lacia tools                         where each is, and its version
-//	lacia tools install [名前...]       install what is missing
-//	lacia tools install --again 名前... install again, over what is there
-func runTools(args []string) error {
-	ctx := context.Background()
-	tools, err := disk.OpenTools(home.Dir(os.Getenv))
-	if err != nil {
-		return err
-	}
-	defer tools.Close()
-	addToolPlaces(tools.Path())
-	if len(args) == 0 || args[0] == "status" {
-		if len(args) > 1 {
-			return usageError("tools")
-		}
-		for _, t := range machineTools() {
-			path, version, err := toolVersion(ctx, t.program())
-			switch {
-			case path == "":
-				fmt.Printf("%s：入っていません。lacia tools install %sで入れられます。\n", t.title, t.name)
-			case err != nil:
-				fmt.Printf("%s：%s にありますが、%v\n", t.title, path, err)
-			default:
-				fmt.Printf("%s：%s（%s）\n", t.title, version, path)
-			}
-		}
-		return nil
-	}
-	if args[0] != "install" {
-		return usageError("tools")
-	}
-	fs := commandFlags("tools")
-	again := fs.Bool("again", false, "入っていても、配布元から入れ直します")
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
-	}
-	names := fs.Args()
-	known := machineTools()
-	for _, name := range names {
-		if !slices.ContainsFunc(known, func(t machineTool) bool { return t.name == name }) {
-			return fmt.Errorf("%sは、lacia toolsで入れられる道具ではありません（gh、claude、codex）", name)
-		}
-	}
-	if *again && len(names) == 0 {
-		return errors.New("--againを付けるときは、入れ直す道具の名前（gh、claude、codex）を書いてください")
-	}
-	var failed []string
-	for _, t := range known {
-		if len(names) > 0 && !slices.Contains(names, t.name) {
-			continue
-		}
-		if path, err := t.program().Find(); err == nil && !*again {
-			fmt.Printf("%sは、%sに入っています。\n", t.title, path)
-			continue
-		}
-		fmt.Printf("%sを入れます。\n", t.title)
-		if err := t.install(ctx, tools, os.Stdout); err != nil {
-			fmt.Printf("%sを入れられませんでした: %v\n", t.title, err)
-			failed = append(failed, t.name)
-			continue
-		}
-		addToolPlaces(tools.Path())
-		if path, version, err := toolVersion(ctx, t.program()); err == nil {
-			fmt.Printf("%sを入れました：%s（%s）\n", t.title, version, path)
-		} else {
-			fmt.Printf("%sを入れましたが、確かめられませんでした: %v\n", t.title, err)
-		}
-	}
-	if len(failed) > 0 {
-		return fmt.Errorf("%sを入れられませんでした", strings.Join(failed, "、"))
-	}
-	return nil
 }
 
 // startTools makes the tools lacia installs findable by the server and

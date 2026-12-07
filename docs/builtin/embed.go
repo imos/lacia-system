@@ -21,9 +21,6 @@ var NightShorten string
 //go:embed defaults/night/fewer.md
 var NightFewer string
 
-//go:embed defaults/night/recount.md
-var NightRecount string
-
 //go:embed internal/chat/behavior.md
 var ChatBehavior string
 

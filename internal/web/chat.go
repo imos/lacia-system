@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -174,8 +173,7 @@ var tellID = regexp.MustCompile(`^tell-[0-9a-f]{16}$`)
 // is registered, every destination is refused and nothing is kept.
 func (s *Server) apiTellDevice(w http.ResponseWriter, r *http.Request) {
 	var in struct{ ID, Request, To, Profile, Text string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	refuse := func(status int, message string) {
@@ -200,13 +198,13 @@ func (s *Server) apiTellDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := schedule.OwnerInput{}
-	if asked.WebOwner && asked.ResumeOf == "" {
+	if asked.WebOwner {
 		// The server runs the conversation's command against its loopback API.
 		if !loopbackPeer(r) {
 			refuse(http.StatusForbidden, "Webの発言は、受け付けたサーバーの会話から端末へ引き継いでください")
 			return
 		}
-		owner = schedule.OwnerInput{Text: asked.Text, Active: asked.Status == request.Running}
+		owner = schedule.OwnerInput{Text: asked.Text}
 	}
 	e, err := s.ScheduleDispatch.EnqueueRequest(in.ID, asked.ID, in.To, in.Profile, devicePrompt(asked, s.Requests.Context(asked), text), owner, s.Now())
 	switch {

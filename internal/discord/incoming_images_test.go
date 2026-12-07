@@ -67,8 +67,11 @@ func TestIncomingImagesRefreshValidateAndClean(t *testing.T) {
 	png.Encode(&buf, img)
 	data := buf.Bytes()
 	ref := ImageRef{Channel: "100", Message: "200", Author: "300", Attachment: "400"}
-	for _, test := range []string{"ok", "no-content-type", "gif", "http-failure", "redirect", "too-large", "corrupt", "wrong-author", "wrong-channel", "wrong-guild", "wrong-attachment", "foreign-host", "wrong-path", "expired", "unsupported"} {
+	for _, test := range []string{"ok", "nobody-owner", "no-content-type", "gif", "http-failure", "redirect", "too-large", "corrupt", "wrong-author", "wrong-channel", "wrong-guild", "wrong-attachment", "foreign-host", "wrong-path", "expired", "unsupported"} {
 		t.Run(test, func(t *testing.T) {
+			if test == "nobody-owner" && os.Geteuid() != 0 {
+				t.Skip("changing directory ownership requires root")
+			}
 			downloads := 0
 			data := data
 			contentType := "image/png"
@@ -120,6 +123,15 @@ func TestIncomingImagesRefreshValidateAndClean(t *testing.T) {
 			}))
 			defer api.Close()
 			bot := New(Config{Token: "synthetic-token", GuildID: "500", Channels: []string{"100"}, Authors: []string{"300"}, State: testDir(t, t.TempDir()), StateName: "state", api: api.URL})
+			if test == "nobody-owner" {
+				dir := filepath.Join(bot.cfg.State.Path(), bot.imagesName())
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chown(dir, 65534, 65534); err != nil {
+					t.Fatal(err)
+				}
+			}
 			bot.imageTransport = imageRoundTrip(func(r *http.Request) (*http.Response, error) {
 				downloads++
 				if r.Header.Get("Authorization") != "" || r.URL.Host != "cdn.discordapp.com" {
@@ -139,7 +151,7 @@ func TestIncomingImagesRefreshValidateAndClean(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: http.Header{"Location": []string{"https://example.com/leak"}}, Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
 			})
 			paths, remarks, cleanup := bot.PrepareImages(context.Background(), []ImageRef{ref})
-			if test == "ok" || test == "no-content-type" || test == "gif" {
+			if test == "ok" || test == "nobody-owner" || test == "no-content-type" || test == "gif" {
 				if len(paths) != 1 || !strings.Contains(remarks, "この会話に画像として渡しました") {
 					t.Fatalf("paths %v remarks %s", paths, remarks)
 				}

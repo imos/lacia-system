@@ -18,6 +18,7 @@ import (
 	"github.com/imos/lacia-system/internal/orgpack"
 	"github.com/imos/lacia-system/internal/permtest"
 	"github.com/imos/lacia-system/internal/platform"
+	"github.com/imos/lacia-system/internal/versions"
 )
 
 func TestSetupPackGoogleClientPreservesLocalSettings(t *testing.T) {
@@ -45,7 +46,7 @@ func TestSetupPackGoogleClientPreservesLocalSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := writeMachineSettings(tools, dir, "", "codex"); err != nil {
+			if err := writeMachineSettings(dir, "", "codex", ""); err != nil {
 				t.Fatal(err)
 			}
 			const path = "config/google-client.json"
@@ -63,7 +64,7 @@ func TestSetupPackGoogleClientPreservesLocalSettings(t *testing.T) {
 				t.Fatal("setup did not preserve the common settings")
 			}
 			var fetched bool
-			applied, err := setupPackGoogleClient(t.Context(), tools, config, &orgpack.Snapshot{}, func(context.Context, *orgpack.Snapshot) (string, string, error) {
+			applied, err := setupPackGoogleClient(t.Context(), config, &orgpack.Snapshot{}, func(context.Context, *orgpack.Snapshot) (string, string, error) {
 				fetched = true
 				if test.fetchFails {
 					return "", "", errors.New("read failure")
@@ -145,16 +146,26 @@ func TestSetupMakesRecords(t *testing.T) {
 	if got := gitOut(t, env, "", "--git-dir", remote, "show", "main:.lacia/config.json"); !strings.Contains(got, `"user": "田中さん"`) {
 		t.Errorf("the pushed config.json:\n%s", got)
 	}
-	bin := filepath.Join(home, ".lacia", filepath.FromSlash(installedBinary))
+	// A new machine has no ~/.lacia: the copy of the binary lies beside
+	// the versions, the settings in ~/.config/lacia, and the state of the
+	// server in the lacia.
+	tools := filepath.Join(home, ".local", "state", "lacia")
+	bin := filepath.Join(tools, filepath.FromSlash(installedBinary))
 	// The trial on Windows puts no link in PATH (install_windows.go).
 	if link, err := os.Readlink(filepath.Join(home, ".local", "bin", "lacia")); commandLink != "" && (err != nil || link != bin) {
 		t.Errorf("~/.local/bin/lacia -> %q, %v", link, err)
 	}
-	settings, _ := os.ReadFile(filepath.Join(home, ".lacia", "config", "lacia.conf"))
+	if _, err := os.Stat(filepath.Join(home, ".lacia")); err == nil {
+		t.Error("setup made ~/.lacia on a new machine")
+	}
+	if info, err := os.Stat(filepath.Join(records, "local", "runtime")); err != nil || !info.IsDir() {
+		t.Errorf("setup made no local/runtime: %v", err)
+	}
+	settings, _ := os.ReadFile(filepath.Join(home, ".config", "lacia", "lacia.conf"))
 	if !strings.Contains(string(settings), "root = "+records+"\n") || !strings.Contains(string(settings), "git-sync = true") || !strings.Contains(string(settings), "agents = claude\n") || !strings.Contains(string(settings), "google-client = ") {
 		t.Errorf("lacia.conf:\n%s", settings)
 	}
-	if err := permtest.Check(filepath.Join(home, ".lacia", "config", "google-client.json"), 0o600); err != nil {
+	if err := permtest.Check(filepath.Join(home, ".config", "lacia", "google-client.json"), 0o600); err != nil {
 		t.Errorf("google-client.json: %v", err)
 	}
 	if !strings.Contains(out, "夜の処理") || !strings.Contains(out, "T1000") || !strings.Contains(out, "lacia claude") {
@@ -164,15 +175,19 @@ func TestSetupMakesRecords(t *testing.T) {
 		t.Errorf("the history of T1000 before anything is written: %v\n%s", err, out)
 	}
 
-	// Again: nothing is asked, the binary is replaced and the old kept.
+	// Again: nothing is asked, and the same binary does not take the place
+	// of the one before it.
 	if out, err := runChild(t, env, "setup", "--no-autostart", "--no-open"); err != nil {
 		t.Fatalf("setup again: %v\n%s", err, out)
 	}
-	if again, _ := os.ReadFile(filepath.Join(home, ".lacia", "config", "lacia.conf")); string(again) != string(settings) {
+	if again, _ := os.ReadFile(filepath.Join(home, ".config", "lacia", "lacia.conf")); string(again) != string(settings) {
 		t.Errorf("setup again changed lacia.conf:\n%s", again)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".lacia", filepath.FromSlash(previousBinary))); err != nil {
-		t.Errorf("the previous binary was not kept: %v", err)
+	if _, err := os.Stat(filepath.Join(tools, filepath.FromSlash(previousBinary))); err == nil {
+		t.Errorf("the same binary again was kept as the previous one")
+	}
+	if s := (versions.Store{Dir: filepath.Join(home, ".local", "state", "lacia")}); s.Current() == "" || !s.Started(s.Current()) || s.Previous() != "" {
+		t.Errorf("versions after setup twice: current %q, previous %q", s.Current(), s.Previous())
 	}
 	if out, err := runChild(t, env, "setup", "--repo", remote, "--no-autostart", "--no-open"); err == nil || !strings.Contains(out, "すでに") {
 		t.Errorf("setup for other records on a set up machine: %v\n%s", err, out)
@@ -236,7 +251,7 @@ func TestSetupNamesAgent(t *testing.T) {
 			// on Windows, which has no link, the tools directory.
 			commands := filepath.Join(home, ".local", "bin")
 			if commandLink == "" {
-				commands = filepath.Join(home, ".lacia", "bin")
+				commands = filepath.Join(home, ".local", "state", "lacia", "bin")
 			}
 			path = append([]string{commands}, path...)
 		}

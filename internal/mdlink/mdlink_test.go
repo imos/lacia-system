@@ -30,3 +30,17 @@ func TestFindAndResolve(t *testing.T) {
 		}
 	}
 }
+
+func TestLinksFrom(t *testing.T) {
+	for _, c := range []struct{ text, want string }{
+		{"<!-- lacia:links-from memory/ -->\n# 目次\n[a](scenes/a.md)", "memory"},
+		{"# 題\n\n<!-- lacia:links-from rules -->\n", "rules"},
+		{"# 題\n\n[a](b.md)", "areas/work/tasks/2026-12/T1/artifacts"},
+		{"<!-- lacia:links-from ../x/ -->\n", "areas/work/tasks/2026-12/T1/artifacts"},
+		{"1\n2\n3\n4\n5\n<!-- lacia:links-from memory/ -->\n", "areas/work/tasks/2026-12/T1/artifacts"},
+	} {
+		if got := LinksFrom("areas/work/tasks/2026-12/T1/artifacts/draft.md", c.text); got != c.want {
+			t.Errorf("LinksFrom(%q) = %q, want %q", c.text, got, c.want)
+		}
+	}
+}

@@ -46,7 +46,9 @@ type lineSegment struct{ Text, URL string }
 type ssoView struct {
 	Email string
 	entra.Status
-	Started bool
+	Started  bool
+	Checking bool
+	Check    entra.Status
 }
 
 func (s *Server) routeLogins(mux *http.ServeMux) {
@@ -57,6 +59,7 @@ func (s *Server) routeLogins(mux *http.ServeMux) {
 	mux.HandleFunc("POST /logins/sso/start", s.loginSSOStart)
 	mux.HandleFunc("POST /logins/sso/code", s.loginSSOCode)
 	mux.HandleFunc("POST /logins/sso/screen", s.loginSSOScreen)
+	mux.HandleFunc("POST /logins/sso/check", s.loginSSOCheck)
 	mux.HandleFunc("POST /logins/profiles", s.loginAddProfile)
 	mux.HandleFunc("POST /logins/{id}/remove", s.loginRemoveProfile)
 	mux.HandleFunc("POST /logins/{id}/start", s.loginStart)
@@ -106,7 +109,7 @@ func (s *Server) loginsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if l.Browser != "" {
 		l.mu.Lock()
-		v := &ssoView{Email: l.ssoEmail}
+		v := &ssoView{Email: l.ssoEmail, Checking: l.ssoChecking, Check: l.ssoCheck}
 		if v.Email == "" {
 			v.Email = l.SSOHint
 		}
@@ -115,7 +118,7 @@ func (s *Server) loginsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		l.mu.Unlock()
 		data.SSO = v
-		data.Running = data.Running || v.Running
+		data.Running = data.Running || v.Running || v.Checking
 	}
 	s.render(w, http.StatusOK, "logins", "ログイン", data)
 }
@@ -197,13 +200,15 @@ func (s *Server) loginSSOStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.mu.Lock()
-	if l.sso != nil && l.sso.Status().Running {
+	if l.ssoBusy() {
 		l.mu.Unlock()
 		backToLogins(w, r, "会社のアカウントのログインは、もう進めています。")
 		return
 	}
 	session := entra.NewSession()
 	l.sso, l.ssoEmail = session, email
+	l.ssoSigningIn = true
+	l.ssoSource, l.ssoCheck = nil, entra.Status{}
 	l.mu.Unlock()
 	go l.signIn(session, email, password)
 	backToLogins(w, r, "")
@@ -219,11 +224,16 @@ func (l *Logins) startPage() string {
 // signIn drives the sign-in in a tab of its own. A finished sign-in closes
 // the tab; otherwise it is left in front for the owner.
 func (l *Logins) signIn(session *entra.Session, email, password string) {
+	defer func() {
+		l.mu.Lock()
+		l.ssoSigningIn = false
+		l.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), loginSSOLimit)
 	defer cancel()
 	tab, err := entra.Browser{Base: l.Browser}.Open(ctx, l.startPage())
 	if err != nil {
-		session.Fail(err.Error())
+		session.Fail()
 		return
 	}
 	session.Run(ctx, tab, email, password)
@@ -235,6 +245,11 @@ func (l *Logins) signIn(session *entra.Session, email, password string) {
 	}
 	tab.Front(closing)
 	tab.Detach()
+	if session.Status().Handoff {
+		l.mu.Lock()
+		l.ssoSource = tab
+		l.mu.Unlock()
+	}
 }
 
 func (s *Server) loginSSOCode(w http.ResponseWriter, r *http.Request) {
@@ -262,19 +277,67 @@ func (s *Server) loginSSOScreen(w http.ResponseWriter, r *http.Request) {
 		backToLogins(w, r, "この環境には、そばのブラウザーがありません。")
 		return
 	}
+	l.mu.Lock()
+	if l.ssoBusy() {
+		l.mu.Unlock()
+		backToLogins(w, r, "会社のアカウントの操作を進めています。")
+		return
+	}
+	l.ssoSigningIn = true
+	l.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	tab, err := entra.Browser{Base: l.Browser}.Open(ctx, l.startPage())
+	l.mu.Lock()
+	l.ssoSigningIn = false
+	if err == nil {
+		l.sso, l.ssoSource, l.ssoCheck = nil, tab, entra.Status{}
+	}
+	l.mu.Unlock()
 	if err != nil {
 		backToLogins(w, r, err.Error())
 		return
 	}
-	tab.Detach()
 	if s.BrowserScreen == nil {
 		backToLogins(w, r, "ログインの画面を、そばのブラウザーの新しいタブで開きました。")
 		return
 	}
 	http.Redirect(w, r, "/browser", http.StatusSeeOther)
+}
+
+// ssoBusy is called with l.mu held.
+func (l *Logins) ssoBusy() bool {
+	return l.ssoSigningIn || l.ssoChecking
+}
+
+func (s *Server) loginSSOCheck(w http.ResponseWriter, r *http.Request) {
+	if !s.loginOwner(w, r) {
+		return
+	}
+	l := s.Logins
+	if l.Browser == "" {
+		backToLogins(w, r, "この環境には、そばのブラウザーがありません。")
+		return
+	}
+	l.mu.Lock()
+	if l.ssoBusy() {
+		l.mu.Unlock()
+		backToLogins(w, r, "会社のアカウントの操作を進めています。")
+		return
+	}
+	source := l.ssoSource
+	l.ssoChecking, l.ssoCheck = true, entra.Status{}
+	l.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		result := entra.Check(ctx, source)
+		l.mu.Lock()
+		l.ssoChecking, l.ssoCheck = false, result
+		l.mu.Unlock()
+	}()
+	http.Redirect(w, r, "/logins#company-account", http.StatusSeeOther)
 }
 
 // loginAddProfile adds a profile, and starts its login at once.

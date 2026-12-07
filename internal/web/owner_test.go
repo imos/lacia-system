@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/imos/lacia-system/internal/caller"
 	"github.com/imos/lacia-system/internal/task"
@@ -113,7 +114,15 @@ func TestTheConversationThatStartsATaskOwnsIt(t *testing.T) {
 // Before a restart, the server says who would be cut off: a conversation
 // that ran a command a moment ago. Asking does not make the asker one.
 func TestBusyListsTheConversationsHeardJustNow(t *testing.T) {
-	_, h := setup(t)
+	store, _ := setup(t)
+	now := time.Now()
+	clock := func() time.Time { return now }
+	sessionsRegistry := caller.NewRegistry()
+	sessionsRegistry.Now = clock
+	h, err := (&Server{Store: store, Version: "test", Now: clock, Sessions: sessionsRegistry}).Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if out := as(t, h, caller.Caller{}, "GET", "/api/busy", ""); len(out["sessions"].([]any)) != 0 || len(out["requests"].([]any)) != 0 {
 		t.Fatalf("a quiet server = %v", out)
 	}
@@ -125,6 +134,7 @@ func TestBusyListsTheConversationsHeardJustNow(t *testing.T) {
 	if len(sessions) != 1 || sessions[0].(map[string]any)["label"] != "work-codex" {
 		t.Fatalf("after a command = %v", out)
 	}
+	now = now.Add(time.Second)
 	if out = as(t, h, other, "GET", "/api/busy?within=1ns", ""); len(out["sessions"].([]any)) != 0 {
 		t.Fatalf("outside the window = %v", out)
 	}

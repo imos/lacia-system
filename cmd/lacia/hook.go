@@ -121,10 +121,17 @@ func receiveMessage(prompt string) map[string]string {
 	if id == "" {
 		return nil
 	}
-	err := apiCall("PATCH", "/api/handovers/"+id, map[string]bool{"ack": true}, nil)
+	var item handover.Handover
+	err := apiCall("PATCH", "/api/handovers/"+id, map[string]bool{"ack": true}, &item)
 	var status *apiStatusError
 	refused := errors.As(err, &status) && status.code < 500
-	return map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": handover.ReceiptMessage(id, err, refused)}
+	context := handover.ReceiptMessage(id, err, refused)
+	if err == nil && item.ID == id {
+		// A small model relays the message and may copy it wrong; the
+		// server's copy is added when the one that arrived differs.
+		context += handover.RelayCorrection(message, item)
+	}
+	return map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": context}
 }
 
 // runNotifyMain is run by a Codex subagent when its work is done. A Codex

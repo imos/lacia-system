@@ -50,3 +50,7 @@ func defaultOwner(token windows.Token) (*windows.SID, error) {
 	}
 	return (*struct{ Owner *windows.SID })(unsafe.Pointer(&buffer[0])).Owner.Copy()
 }
+
+// PrivateOrNobody is Private: Windows has no volume that maps every user to
+// nobody.
+func PrivateOrNobody(path string) error { return Private(path) }

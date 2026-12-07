@@ -129,7 +129,7 @@ func TestRoutineCommandTicksEveryTenMinutesOncePerSlot(t *testing.T) {
 	const id = "S1003"
 	root := routineRecords(t, id)
 	path := filepath.Join(root, "areas", "work", "routines", id, "routine.md")
-	definition := "---\nid: S1003\ntitle: 架空の確認\nexecution: command\nevery: 10m\nconversation: side\noutput: none\n---\n予定を確認します。"
+	definition := "---\nid: S1003\ntitle: 架空の確認\nexecution: command\nschedule: every 10 minutes\nconversation: side\noutput: none\n---\n予定を確認します。"
 	if err := os.WriteFile(path, []byte(definition), 0o600); err != nil {
 		t.Fatal(err)
 	}

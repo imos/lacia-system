@@ -20,7 +20,7 @@
 | --- | --- |
 | `lacia serve` | サーバーです。Webの画面、タスクの読み書き、依頼の受付、会話とのやり取り、予約、Gitへの保存を受け持ちます |
 | `lacia task`、`lacia ask`など | タスクの操作と、依頼の送信をするコマンドです。会話も、人も、同じコマンドを使います |
-| `lacia rules`、`lacia init`、`lacia codex`、`lacia claude` | 決まりを読むとき、記録を初めて用意するとき、会話を起動するときに使います |
+| `lacia rules`、`lacia codex`、`lacia claude` | 決まりを読むとき、会話を起動するときに使います |
 | `lacia agent` | 端末でサーバーから通知用の情報を読みます。登録済みの端末では、予約や申し送りも受け取ります。macOSの通知アプリは、このコマンドを起動して使います |
 
 1つの実行ファイルを配れば、サーバーとタスクを操作するコマンドがそろいます。同じバージョンを使う限り、サーバーとコマンドは同じ形式のタスクを読み書きし、そのバージョンに合った決まりを表示できます。
@@ -37,7 +37,6 @@
 | 予約の時刻を見て、依頼にすること | オーナーさんへの返事 |
 | Gitへのコミットとプッシュ | サブエージェントへ仕事を任せること |
 | Google Calendarから予定を読むこと | |
-| `TODO.md`を作ること | |
 
 たとえばWebのボタンでタスクの状態を変えると、サーバーがその場でファイルを書き換え、画面に結果を表示します。会話の応答やGitへの保存を待たずに済みます。
 
@@ -99,7 +98,7 @@
 | `internal/rules/` | 実行ファイルに埋め込む決まり |
 | `internal/self/` | 自分についての記録 |
 | `internal/calendar/`、`internal/gcal/` | 予定の表示と、Google Calendarからの取得 |
-| `internal/gitsync/`、`internal/todo/` | Gitへの保存と、`TODO.md`の作成 |
+| `internal/gitsync/` | Gitへの保存 |
 | `internal/discord/`、`internal/daylog/` | Discordとのやり取りと、日ごとのログ |
 | `internal/wait/`、`internal/agent/`、`internal/notify/` | 終了を待つ仕事、端末で動く`lacia agent`と通知の処理 |
 | `internal/caller/` | コマンドを呼んだ会話の見分け |

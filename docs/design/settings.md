@@ -8,7 +8,7 @@
 
 設定を書くファイルは、2つあります。
 
-- **端末の設定**（`~/.lacia/config/lacia.conf`）　その端末だけの設定です。記録の場所、会話に使うコマンド、待ち受けるアドレスのように、会話に書き換えさせたくない設定を書きます。`--config`を省くと、このファイルがあれば読みます。
+- **端末の設定**（`~/.config/lacia/lacia.conf`か`~/.lacia/config/lacia.conf`）　その端末だけの設定です。記録の場所、会話に使うコマンド、待ち受けるアドレスのように、会話に書き換えさせたくない設定を書きます。`--config`を省くと、このファイルがあれば読みます。どちらの場所から読むかは、下の[端末の設定とログインの一覧と秘密の場所](#端末の設定とログインの一覧と秘密の場所)にあります。
 - **記録の設定**（記録のリポジトリーの`.lacia/serve.conf`）　記録と一緒に持ち運ぶ設定です。表示名や夜の処理の時刻のような、記録の側に任せてよい設定だけを書けます。会話は記録へ書き込めるので、書ける項目を[限っています](#記録の側に置ける設定)。
 
 同じ設定が複数の場所にあるときは、次の順で優先します。
@@ -24,22 +24,68 @@
 
 ### 道具の置き場所
 
-本体は、自分のファイルを`~/.lacia`にまとめます。環境変数`LACIA_HOME`を指定すると、その場所を使います。
+このバージョンから新しく入れる端末は、次の場所を使います。前のバージョンで入れた端末は、`~/.lacia`のまま動き、`lacia layout migrate`で移せます（[置き場所を移す](install.md#置き場所を移す)）。環境変数`LACIA_HOME`を指定すると、これまでどおり、その場所を道具の置き場所として使います。
 
 | 場所 | 中身 |
 | --- | --- |
-| `~/.lacia/bin/` | 実行ファイル（`lacia`）と、1つ前のもの（`lacia.previous`）です。`lacia setup`が置き、`~/.local/bin/lacia`からリンクで呼べるようにします（[導入と更新](install.md)） |
-| `~/.lacia/config/lacia.conf` | 端末の設定です |
-| `~/.lacia/config/logins.json` | このマシンのログインの一覧です（[ログインの違うCodexとClaudeを呼び分ける](logins.md#このマシンのログインの一覧)） |
-| `~/.lacia/state/` | サーバーの状態です。`state`を省くと、ここに置きます |
-| `~/.lacia/logs/` | ログインのときに起動したサーバーのログ（`serve.log`）です。起動のときに10 MiBを超えていたら、`serve.log.1`へ移します |
-| `~/.lacia/config/google-client.json` | `lacia setup`に渡した、予定の連携に使うOAuthクライアントです |
+| `~/.local/bin/lacia` | 使うバージョンを起動する入口です（[入口とバージョン](install.md#入口とバージョン)） |
+| `~/.local/state/lacia/` | 本体のバージョン（`versions/`、`current`、`previous`）、古いパスを呼ぶもののための実行ファイルのコピー（`bin/lacia`）、`lacia setup`が一時的に使う`tmp/`、置き場所を移したときの記録（`layout/`）です |
+| `~/.config/lacia/lacia.conf` | 端末の設定です |
+| `~/.config/lacia/logins.json` | このマシンのログインの一覧です（[ログインの違うCodexとClaudeを呼び分ける](logins.md#このマシンのログインの一覧)） |
+| `~/.config/lacia/google-client.json` | `lacia setup`に渡した、予定の連携に使うOAuthクライアントです |
+| レイシアの`local/runtime/state/` | サーバーの状態です。`state`を省くと、ここに置きます |
+| レイシアの`local/runtime/logs/` | ログインのときに起動したサーバーのログ（`serve.log`）です。起動のときに10 MiBを超えていたら、`serve.log.1`へ移します |
+| レイシアの`local/git/<ホスト>/<組織>/<リポジトリー>` | 本体のソースのクローンです。クローンして入れた方は、端末の設定の`source`に場所を書きます |
+
+前のバージョンで入れた端末の場所は、次のとおりです。
+
+| 場所 | 中身 |
+| --- | --- |
+| `~/.lacia/bin/` | 実行ファイル（`lacia`）と、1つ前のもの（`lacia.previous`）です。古いパスを呼ぶもののために、`lacia setup`が使うバージョンのコピーを置きます |
+| `~/.lacia/config/` | 端末の設定（`lacia.conf`）、ログインの一覧（`logins.json`）、OAuthクライアント（`google-client.json`）です。`~/.config/lacia/`に同じ名前のファイルがあれば、そちらを先に読みます |
+| `~/.lacia/state/`、`~/.lacia/logs/` | サーバーの状態とログです。レイシアに`local/runtime/`があれば、そちらを使います |
 | `~/.lacia/tmp/` | `lacia setup`が、リポジトリーの中身を確かめるときと、通知アプリを作るときに、一時的に使います |
-| `~/.lacia/src` | 本体のソースです。クローンして入れた方だけにあります。別の場所にクローンした方は、そこへのリンクにします |
+| `~/.lacia/src` | 本体のソースです。クローンして入れた方だけにあります。別の場所にクローンした方は、そこへのリンクにするか、端末の設定の`source`に場所を書きます |
 
 ホームの`~/.lacia/`と、記録の中の`.lacia/`は、同じ名前です。本体は、`.lacia/config.json`のある場所を記録とみなすので、`~/.lacia`の直下には`config.json`を置きません。
 
-以前のバージョンは、端末の設定を`~/.config/lacia/`（`XDG_CONFIG_HOME`があれば、その下の`lacia/`）に置いていました。ファイル名は`serve.conf`です。新しい場所にファイルがなく、古い場所にだけあるときは、古い場所のファイルを読みつづけます。そのうえで、ターミナルから実行したコマンドが、移すためのコマンドを1度だけ表示します。`lacia config`は、いつでも表示します。移すコマンドは、古いディレクトリーを新しい場所へ移し、古い場所には新しい場所へのリンクを残します。ログインのときにサーバーを起動する登録や、1つ前の実行ファイルが、古いパスでファイルを読みつづけられるようにするためです。会話は、ターミナルなしで`lacia`を実行するので、この知らせを受けません。
+### 端末の設定とログインの一覧と秘密の場所
+
+端末の設定、ログインの一覧、秘密は、`~/.config/lacia/`（`XDG_CONFIG_HOME`があれば、その下の`lacia/`）へ移していくところです。どの端末も止めずに移せるように、本体は、新しい場所を先に読み、なければこれまでの場所を読みます。
+
+| ファイル | 読む順 |
+| --- | --- |
+| 端末の設定 | `~/.config/lacia/lacia.conf`、`~/.lacia/config/lacia.conf` |
+| ログインの一覧 | `~/.config/lacia/logins.json`、`~/.lacia/config/logins.json`。環境変数`LACIA_CONFIG_DIR`があれば、そのディレクトリーだけを読みます |
+| 秘密 | `~/.config/lacia/secrets/<プロファイルの名前>/<秘密の名前>`、`~/.config/lacia/secrets/<秘密の名前>` |
+
+- `lacia setup`は、読んでいる端末の設定を書き換えます。新しく入れる端末（`~/.lacia`がない端末）では、`~/.config/lacia/lacia.conf`に書きます。
+- ログインの一覧を書き換えるときは、読んだファイルを書き換えます。
+- いま本体が名前で探す秘密は、Discordのトークン（`discord-token`）だけです。環境変数`DISCORD_BOT_TOKEN`と`DISCORD_BOT_TOKEN_FILE`がどちらもないときに、サーバーのプロファイルの名前で探します。設定に絶対パスで書いた秘密のファイル（`places`の`secret_file`など）は、書いたとおりに読みます。
+- `lacia config`と`lacia doctor`は、どのファイルを、新しい場所とこれまでの場所のどちらから読んでいるかを表示します。リンクを通して読んでいるときは、リンクの先も表示します。
+
+`~/.lacia`より前のバージョンが端末の設定を置いていた`~/.config/lacia/serve.conf`と、ひな形のリポジトリーから入れた端末への対応は、2026-12-07に外しました。そうして入れた端末が、もう残っていないためです（T1463）。`~/.config/lacia/serve.conf`だけが残っている端末では、`mv ~/.config/lacia/serve.conf ~/.config/lacia/lacia.conf`で名前を変えると、そのまま読めます。
+
+### いくつかのレイシアをプロファイルに書く
+
+1つの端末で、いくつかのレイシア（記録）を使うときは、端末の設定に、レイシアごとのプロファイルを書けます。
+
+```
+default = work
+
+[work]
+root = ~/lacia
+source = ~/lacia/local/git/github.com/example/lacia-src
+
+[shared]
+root = ~/lacia-shared
+mirror = true
+```
+
+- `default`は、プロファイルを指定せずに動かしたコマンドとサーバーが使うプロファイルです。共通の部分（最初の`[名前]`より上）に書きます。プロファイルの中に書いたときと、ファイルにないプロファイルを書いたときは、設定を読むときに断ります。
+- どのプロファイルを使うかは、`--profile`、環境変数`LACIA_PROFILE`（ファイルにそのプロファイルがあるとき）、`default`の順に決めます。記録の外で動かしたコマンドが記録を探すときも、選んだプロファイルの`root`を、共通の部分の`root`より先に使います。
+- `source`は、本体のソースのクローンの場所です。`lacia update`と`lacia update --check`は、ここに書いたクローンを使います。書かなければ、これまでどおり`~/.lacia/src`を使います。書いた場所にクローンがないときは、`lacia update`は、リリースで上書きせずに止まります。
+- `mirror = true`は、そのプロファイルの記録が、読むためだけのコピーであることを示します。いまのバージョンでは、`lacia config`に表示するだけで、動きは変わりません。
 
 設定ファイルには、1行に「名前 = 値」の形で書きます。名前は、引数の名前から先頭の`--`を除いたものです。空の行と、`#`で始まる行は、読み飛ばします。次は、同じ機械で2つのプロファイルを組にする例です。パスは、サーバーを動かす環境で使う絶対パスに置き換えます。
 
@@ -85,11 +131,14 @@ inbox = true
 | `config` | `~/.lacia/config/lacia.conf`（あれば） | コマンドライン | 端末の設定のファイルです。サーバーの設定を「名前 = 値」の形で1行ずつ書きます。[名前]で始まる節は、そのプロファイルだけに当てはまります |
 | `profile` | なし | コマンドライン | 設定のファイルの中の、このサーバーが動かすプロファイルの名前です。共通の設定と同じ項目があれば、プロファイルの値を使います |
 | `addr` | `127.0.0.1:10148` | 端末 | 待ち受けるアドレスです。ローカル環境で使うときはこのまま、別の端末から使うときは接続できるアドレスを指定します |
-| `root` | 自動で探します | 端末 | 記録のリポジトリーの場所です。~/で始めて書けます。端末の設定の共通の部分に書くと、記録の外で実行したコマンド（lacia codex、lacia claude、lacia openなど）も、この記録を使います。サーバーで省くと、環境変数LACIA_TASKSを使い、それもなければ、いまのディレクトリーから親を順にたどって探します |
-| `state` | `~/.lacia/state` | 端末 | 依頼の記録や、会話との接続の情報を置くディレクトリーです。記録のリポジトリーの外に置きます |
+| `root` | 自動で探します | 端末 | 記録のリポジトリーの場所です。~/で始めて書けます。端末の設定の共通の部分か、使うプロファイル（環境変数LACIA_PROFILEか、defaultのプロファイル）に書くと、記録の外で実行したコマンド（lacia codex、lacia claude、lacia openなど）も、この記録を使います。サーバーで省くと、環境変数LACIA_TASKSを使い、それもなければ、いまのディレクトリーから親を順にたどって探します |
+| `default` | なし | 端末 | プロファイルを指定せずに動かしたコマンドとサーバーが使う、プロファイルの名前です。設定のファイルの共通の部分に書きます。環境変数LACIA_PROFILEに、ファイルにあるプロファイルの名前があれば、そちらを使います |
+| `mirror` | `false` | 端末 | trueにすると、このプロファイルの記録を、読むためだけのコピーとして登録します。lacia agentと、この設定を読むlacia serveが、mirror-everyごとにgit fetchとfast-forwardで最新にし、3回続けて失敗したときだけ知らせます。このレイシアの中では、会話の起動と記録を書くコマンドを断ります。lacia claudeは、このレイシアのCLAUDE.mdを読み込まない設定（claudeMdExcludes）で会話を起動します |
+| `mirror-every` | `30m0s` | 端末 | 読むためだけのレイシア（mirror）を最新にする間隔です。5分より短くはできません |
+| `source` | `~/.lacia/src`（あれば） | 端末 | 本体のソースのクローンの場所です。~/で始めて書けます。lacia updateは、このクローンを取り込んでビルドし、lacia update --checkは、このクローンと比べます |
+| `state` | `local/runtime/state`、なければ`~/.lacia/state` | 端末 | 依頼の記録や、会話との接続の情報を置くディレクトリーです。省くと、レイシアに`local/runtime/`があればその中の`state`を、なければ`~/.lacia/state`を使います。サーバーのログも、同じ場所の`logs`に置きます |
 | `rescan` | `10s` | 端末 | ファイルの変更を取り込む間隔です。サーバーは同じ間隔で、タスクが待っている日時やほかのタスクの条件も確かめます |
 | `site` | なし | 端末 | ブラウザーからこのサーバーに接続するための公開のアドレスです。予定の連携の戻り先と、外からの呼び出しの見分けに使います |
-| `web-owner-auth` | `false` | 端末 | siteでご本人だけに利用を許している既存のHTTPS認証を、Webの直接指示に使います。パスキーの追加は要りません。localhostだけで動くHTTPのサーバーには、この設定は要りません |
 | `web-owner-alb` | なし | 端末 | AWSのALBで認証したWebの発言を、直接指示として受け付けます。signer、client、issuerと、emailかsubject_sha256をJSONで指定します。指定すると、siteのアドレス宛ての呼び出しは、ALBの署名が正しいときだけ通します |
 | `browser-screen` | なし | 端末 | この端末の中で待ち受けているブラウザーの画面（XpraやnoVNCなど）のアドレスです（例：http://127.0.0.1:14500）。指定すると、Webの「ブラウザー」のページから画面を開けます。この端末の中のアドレスだけを指定できます。開くページのパスとクエリー文字列も書けます（例：http://127.0.0.1:14500/vnc.html?path=browser/screen/websockify）。画面は、Webの/browser/screen/の下に中継されます |
 | `browser-cdp` | なし | 端末 | この端末の中で待ち受けている、オーナーさんがログインしたChrome（そばのブラウザー）の操作口のアドレスです（例：http://127.0.0.1:9222）。指定すると、lacia-browseが公開ページもログインの要るページもこのChromeで開き、会話を起動するときの指示と`lacia rules browser`に、その使い方を書き出します。この端末の中のアドレスだけを指定できます |
@@ -135,14 +184,12 @@ inbox = true
 | 名前 | デフォルト | 書ける場所 | 意味 |
 | --- | --- | --- | --- |
 | `calendars` | 記録の`.lacia/calendars.json` | 端末、記録 | 表示して読むカレンダーの一覧です。JSONのファイルにaccount、calendar_id、labelを書きます |
-| `calendar-direct` | `true` | 端末 | サーバーがGoogle Calendarから予定を読みます。falseにすると、これまでの予定のファイルを読みます |
 | `google-client` | 組み込みのクライアントがあれば使用。なければWebで入力 | 端末、記録 | Google Calendarを読むためのOAuthクライアントのJSONです。Google Cloudの「認証情報」でダウンロードしたファイルを指定します |
 | `calendar-write` | `false` | 端末、記録 | 予定の連携で、読み取りに加えて、予定の作成や変更の許可も求めます。サーバーが自分から予定を書き換えることはありません |
 | `calendar-holidays` | `jp` | 端末、記録 | 日本の祝日を表示するときはjp、表示しないときはoffを指定します |
-| `calendar` | 記録の`calendar/snapshot.json` | 端末、記録 | 予定のスナップショットのファイルです。以前の予約が作ったデータを取り込むときに使います |
 | `calendar-overrides` | `.lacia/calendar-overrides.json` | 端末、記録 | 予定の表示の上書きを書いたJSONの、記録のリポジトリーの中でのパスです。ファイルがなければ、上書きはしません |
 
-`calendar`の指定がないときは、記録のリポジトリーの`calendar/snapshot.json`、`results/calendar-web-snapshot.md`の順に探します。配信する予定は、`<state>/calendar/snapshot.json`に保存します。`calendar`の指定と従来の場所は、以前の予約が作ったデータを取り込むときに使います。
+配信する予定は、サーバーがGoogle Calendarから読んで、`<state>/calendar/snapshot.json`に保存します。以前の予約が作った予定のファイルを取り込む`calendar`と`calendar-direct`の設定はなくしました。設定ファイルに残っていても、ログに書いて読み飛ばします。
 
 ### わたしのこと
 
@@ -159,7 +206,7 @@ inbox = true
 | `self-tidy` | `true` | 端末 | 夜の書き直しの前に、その日の話題と、memory/に覚えておく候補を整理し、候補を窓口へ知らせます。self-exchangesが必要です。discord-logがあれば、その日のログにも書きます |
 | `self-improve` | `false` | 端末、記録 | 夜の書き直しで、「わたしのこと」の項目のうち、仕組みで直せそうなものを候補に挙げ、窓口へ知らせます。タスクを持つプロファイルでだけ動きます |
 | `self-tidy-prompt` | なし | 端末 | 夜の整理の指示文です。指定すると、実行ファイルに入っている指示文の代わりに使います |
-| `notice-log` | なし | 端末、記録 | 書き留めを日ごとに書き足すディレクトリーの、記録のリポジトリーの中でのパスです（例: log/notices）。discord-logと同じにすると、やり取りと同じファイルに入ります |
+| `notice-log` | `log/notices` | 端末、記録 | 書き留めを日ごとに書き足すディレクトリーの、記録のリポジトリーの中でのパスです。夜の書き直しのあとも書き留めが残り、思い出や見立ての出どころとしてたどれます。discord-logと同じにすると、やり取りと同じファイルに入ります。offにすると残しません |
 
 夜の処理（夜の整理と、「わたしのこと」の書き直し）は、依頼を受け付けるサーバーで、指定しなければ毎日04:00に動きます。相手から伝言を受ける側（`inbox = true`と`peer`のあるプロファイル）では、指定しなければ03:30です。相手より先に書き直し、相手が、その夜のうちに共有する節を取り込めるようにするためです。夜の処理だけを止めるときは、記録の設定に`self-at = off`と書きます。書き留めと「レイシアのこと」のページも止めるときは、`self = off`と書きます。動かすものと、送る先は、[わたしのこと](self.md#夜の処理を動かすもの)にあります。
 
@@ -180,9 +227,9 @@ inbox = true
 
 ## 記録の側に置ける設定
 
-記録のリポジトリーの`.lacia/serve.conf`で指定できるのは、次の16個です。
+記録のリポジトリーの`.lacia/serve.conf`で指定できるのは、次の15個です。
 
-`label`、`instructions-extra`、`now`、`calendars`、`google-client`、`calendar-write`、`calendar-holidays`、`calendar`、`calendar-overrides`、`self`、`self-at`、`self-agent`、`self-model`、`self-exchanges`、`self-improve`、`notice-log`
+`label`、`instructions-extra`、`now`、`calendars`、`google-client`、`calendar-write`、`calendar-holidays`、`calendar-overrides`、`self`、`self-at`、`self-agent`、`self-model`、`self-exchanges`、`self-improve`、`notice-log`
 
 ほかの名前は、ログに書いて読み飛ばします。理由は、[記録のリポジトリー](records.md#サーバーの設定のうち記録の側に置けるものlaciaserveconf)にあります。
 
@@ -199,6 +246,7 @@ inbox = true
 | `user` | 「オーナーさん」 | オーナーさんの呼び名 |
 | `reviewers` | なし | オーナーさんのほかに、確認を頼める人の名前 |
 | `handoff_area` | 最初の領域 | 引き継がれたタスクを作る領域 |
+| `business_days_off` | なし | 定期タスクの`business day`（営業日）から、祝日と年末年始のほかに除く日。`["2027-08-13"]`のように書きます（[繰り返しの書き方](schedules.md#繰り返しの書き方)） |
 | `calendar_hidden` | なし | 題名で表示から外す予定の規則（[予定の連携](calendar.md)） |
 | `timezone` | `Asia/Tokyo` | 予約やタスクの日付、予定の取得と表示などに使う時間帯です。IANAの名前で指定します |
 
@@ -208,7 +256,7 @@ inbox = true
 
 | ファイル | 中身 | 詳しい説明 |
 | --- | --- | --- |
-| `.lacia/calendars.json` | 読むカレンダーの一覧。`lacia init`が書きます | [予定の連携](calendar.md) |
+| `.lacia/calendars.json` | 読むカレンダーの一覧。`lacia setup --calendar`が書きます | [予定の連携](calendar.md) |
 | `rules/` | 各自の決まり | [決まりと会話の起動](rules.md) |
 | `areas/<領域>/routines/` | 定期タスクの定義 | [定期タスクと予約](schedules.md) |
 
@@ -221,7 +269,7 @@ inbox = true
 | `LACIA_USER` | コマンド、サーバー | オーナーさんの呼び名を指定します。記録の設定より優先します |
 | `LACIA_BIN` | 会話 | `lacia`の実行ファイルの場所。`PATH`で見つからないときに使います |
 | `LACIA_HOME` | コマンド、サーバー | 道具の置き場所です。なければ`~/.lacia`です（[道具の置き場所](#道具の置き場所)） |
-| `LACIA_CONFIG_DIR` | `lacia codex`、`lacia claude`、`lacia agent`、サーバー | ログインの一覧（`logins.json`）を置くディレクトリーです。なければ`~/.lacia/config`です（[ログインの一覧](logins.md#このマシンのログインの一覧)） |
+| `LACIA_CONFIG_DIR` | `lacia codex`、`lacia claude`、`lacia agent`、サーバー | ログインの一覧（`logins.json`）を置くディレクトリーです。なければ`~/.config/lacia`、`~/.lacia/config`の順に探します（[ログインの一覧](logins.md#このマシンのログインの一覧)） |
 | `LACIA_LOGIN` | コマンド | 会話を起動したログインの名前。`lacia`が、起動のときに渡す |
 | `LACIA_ACTOR` | コマンド | 履歴に書く、書き込んだ人の名前 |
 | `LACIA_PROFILE` | コマンド | 会話が動いている場所の名前です。サーバーのプロファイル名か、登録した端末の場所を使います。なければ`local`です。[会話の名前と担当](waits.md#会話の名前と担当) |

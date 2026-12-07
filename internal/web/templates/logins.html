@@ -57,10 +57,11 @@
 </form>
 {{end}}
 {{with .Data.SSO}}
-<h2>会社のアカウント</h2>
+<h2 id="company-account">会社のアカウント</h2>
 <p class="hint">わたしが使うブラウザーで、会社のアカウント（Microsoft）にログインします。2つの方法から選べます。</p>
 {{if .Started}}
 <div class="login-account">
+<p class="hint">試行番号 <code>{{.AttemptID}}</code></p>
 <p class="{{if .Failed}}notice{{else}}hint{{end}}">{{.Message}}</p>
 {{if .Number}}<p class="login-code">番号：<strong>{{.Number}}</strong></p>{{end}}
 {{if .NeedCode}}
@@ -72,7 +73,16 @@
 {{if and .Handoff $.Data.Screen}}<p><a href="/browser">「ブラウザー」のページを開く</a></p>{{end}}
 </div>
 {{end}}
-{{if not .Running}}
+{{if .Checking}}<p class="hint">Microsoftのログイン状態を確認しています。</p>{{end}}
+{{with .Check}}{{if .AttemptID}}
+<div class="login-account">
+<p class="hint">確認の試行番号 <code>{{.AttemptID}}</code></p>
+<p>{{.Message}}</p>
+</div>
+{{end}}{{end}}
+{{if and (not .Running) (not .Checking)}}
+<form method="post" action="/logins/sso/check"><button type="submit">Microsoftのログイン状態を確認する</button></form>
+<p class="hint">ブラウザーの画面でログインしたら、このボタンで確かめてください。</p>
 <h3>Webの画面でログインする</h3>
 <p class="hint">パスワードは、ログインの画面（login.microsoftonline.com）に入力するためだけに使い、保存しません。多要素認証で番号やコードが出たら、このページに出します。</p>
 <form method="post" action="/logins/sso/start" class="login-sso">

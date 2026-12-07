@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"github.com/imos/lacia-system/internal/effect/program"
 	"github.com/imos/lacia-system/internal/handover"
 	"github.com/imos/lacia-system/internal/request"
-	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
 	"github.com/imos/lacia-system/internal/wait"
 )
@@ -26,6 +26,7 @@ const waitUsage = `使い方:
                  [--progress <context>/<名前空間>/<Pod>:<ディレクトリー> [--wake-on <正規表現>] [--progress-after <名前>]]
                  --by <期限> [--next <宛先|owner|none>] <終わったらすること>
   lacia wait list [--task ID] [--all]
+  lacia wait list --task ID --notices <長さ>   この長さのあいだに届いた連絡を、本文ごと読みます
   lacia wait show <待ちか申し送りのID>
   lacia wait ack <待ちか申し送りのID>       受け取ったことを知らせます。仕事の引き継ぎでは、受け手の会話を特定できれば、その会話が担当になります。
   lacia wait cancel <待ちか申し送りのID>
@@ -62,7 +63,7 @@ func addWaitFlags(fs *flag.FlagSet) waitFlags {
 func readThen(args []string) (string, error) {
 	text := strings.Join(args, " ")
 	if text == "-" {
-		data, err := os.ReadFile("/dev/stdin")
+		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return "", err
 		}
@@ -120,8 +121,15 @@ func runWait(args []string) error {
 		fs := commandFlags("wait list")
 		taskID := fs.String("task", "", "表示する待ちと申し送りを、このタスクに絞ります")
 		all := fs.Bool("all", false, "終わった待ちと申し送りも表示します")
+		notices := fs.Duration("notices", 0, "このタスクあてと、このタスクが用件の連絡のうち、この長さのあいだに届いたものを、受け取りの済んだものも含めて本文ごと表示します（30m、2hなど）")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
+		}
+		if *notices > 0 {
+			if *taskID == "" {
+				return errors.New("--noticesには、--taskでタスクを指定してください")
+			}
+			return listNotices(*taskID, *notices)
 		}
 		path := "/api/waits?task=" + *taskID
 		if *all {
@@ -192,12 +200,7 @@ func runWait(args []string) error {
 		method := "GET"
 		var in any
 		if args[0] != "show" {
-			method = "PATCH"
-			body := map[string]any{args[0]: true}
-			if args[0] == "ack" && args[1] == os.Getenv("LACIA_HANDOVER") {
-				body["attempt"] = os.Getenv("LACIA_HANDOVER_ATTEMPT")
-			}
-			in = body
+			method, in = "PATCH", map[string]bool{args[0]: true}
 		}
 		err := apiCall(method, path, in, &h)
 		if args[0] == "ack" && err != nil {
@@ -226,6 +229,30 @@ func runWait(args []string) error {
 		return nil
 	}
 	return errors.New(waitUsage)
+}
+
+// listNotices shows the notices about a task that came within the last
+// span, read or not. A subagent working on the task reads them at its own
+// stopping points: the main conversation receives them, and need not pass
+// each one on.
+func listNotices(taskID string, span time.Duration) error {
+	var handovers []handover.Handover
+	if err := apiCall("GET", "/api/handovers?all=1&task="+taskID, nil, &handovers); err != nil {
+		return err
+	}
+	since := time.Now().Add(-span)
+	shown := 0
+	for _, h := range handovers {
+		if !h.IsNotice() || h.OneWay() || h.Created.Before(since) {
+			continue
+		}
+		printHandover(h, true)
+		shown++
+	}
+	if shown == 0 {
+		fmt.Printf("%sについて、この%sのあいだに届いた連絡はありません。\n", taskID, span)
+	}
+	return nil
 }
 
 // runWaitAdd registers a wait after checking that its target has not
@@ -342,37 +369,41 @@ func printHandover(h handover.Handover, full bool) {
 	if !full {
 		return
 	}
-	fmt.Printf("  登録した会話: %s（%s）　届ける宛先: %s\n", h.From, h.Created.In(commandLocation()).Format("2006-01-02 15:04"), h.DestinationLabel())
+	// What the message says and asks comes first; how it was delivered,
+	// last.
+	fmt.Println("  送り手: " + h.SenderText())
+	if h.About != "" {
+		fmt.Println("  用件のタスク: " + h.About)
+	}
+	if !h.OneWay() {
+		fmt.Println("  あなたがすること: " + h.DoText())
+	}
+	if h.Then != "" {
+		fmt.Println("  用件: " + strings.ReplaceAll(h.Then, "\n", "\n    "))
+	}
+	fmt.Println("  届け方の経過:")
+	fmt.Printf("    登録: %s（%s）　届ける宛先: %s\n", h.From, h.Created.In(commandLocation()).Format("2006-01-02 15:04"), h.DestinationLabel())
 	if h.IsNotice() {
-		fmt.Println("  調整の連絡です。")
+		fmt.Println("    調整の連絡です。受け取っても、担当と状態は変わりません。")
 	}
 	if h.WaitID != "" {
-		fmt.Println("  元の待ち: " + h.WaitID)
+		fmt.Println("    元の待ち: " + h.WaitID)
 	}
 	if h.Via != "" {
-		fmt.Println("  届け方の記録: " + h.Via)
+		fmt.Println("    届け方の記録: " + h.Via)
 	}
 	if len(h.Tried) > 0 {
 		var tried []string
 		for _, t := range h.Tried {
 			tried = append(tried, t.Text())
 		}
-		fmt.Println("  先に届けた会話: " + strings.Join(tried, "、"))
-	}
-	if action := h.RequestedAction(); action != "" {
-		fmt.Println("  お願いすること: " + action)
-	}
-	if h.Then != "" {
-		fmt.Println("  依頼: " + strings.ReplaceAll(h.Then, "\n", "\n    "))
+		fmt.Println("    先に届けた会話: " + strings.Join(tried, "、"))
 	}
 }
 
 const tellUsage = `使い方:
-  lacia tell --task ID [--to <宛先>] [--notice | --owner-action <必要な操作>] <依頼の文章|->
+  lacia tell --task ID [--to <宛先>] [--notice [--about <用件のタスクID>]] [--do <受け手にしてほしいこと>] <依頼の文章|->
   lacia tell --request <チャットの依頼ID> --to <宛先> [--profile <実行プロファイル>] <頼むこと|->
-  lacia tell --request <チャットの依頼ID> --after-child <会話ID> --task <タスクID> --to <宛先> --profile <実行プロファイル> <頼むこと|->
-  lacia tell --run-reserved --request <終了通知のID>
-  lacia tell --cancel-reserved --request <取り消しを頼んだWeb発言のID> --task <タスクID> --id <予約ID>
 
 --toにはlocal-claudeのように、宛先の場所と会話の種類を指定します。
 登録済みの端末のCodexに仕事を引き継ぐときは、専用の会話を始めます。
@@ -385,10 +416,14 @@ const tellUsage = `使い方:
 動いている会話へ届けて3分たっても知らせがなければ、受け持つ会話、担当、
 最近そのタスクを扱った会話の順に届け直し、候補がなくなったら新しい会話を始めます。
 20分たっても知らせがなければ、受け取りの遅れを記録します。
-受け取りが遅れたときに確認待ちに出す操作があれば、--owner-actionにその操作を書いてください。
+--noticeの連絡は、受け持つ会話か担当にだけ届け直し、ほかの会話や新しい会話には回しません。
+届け先がなければ、宛先が読むまで残し、10分たっても読まれなければ、送り手の会話に知らせます。
+--aboutには、連絡の用件のタスクを書きます。--taskは届け先を決めるタスクで、両方の履歴に残ります。
+オーナーさんのお許しを伝えるときは、お返事の原文と、うかがった会話の名前を文章に添えてください。
 
 --requestは、Webのチャットの発言から、登録済みの端末に頼むときに使います。
 サーバーが、発言の原文と直前のやり取りを添えて、端末で新しい会話を始めます。
+窓口が答えたあとでも、調べた結果を受けて、同じ依頼IDで頼めます。1つの発言から頼めるのは1回です。
 返事は、窓口へのお知らせとして届きます。24時間たっても始まらなければ見送ります。
 端末に登録した実行プロファイルを使うときは、--profileにその名前を指定します。`
 
@@ -405,23 +440,11 @@ func runTell(args []string) error {
 	requestID := fs.String("request", "", "Webのチャットの依頼ID。登録済みの端末に頼むときに指定します")
 	profile := fs.String("profile", "", "端末に登録した実行プロファイル（--requestのとき）")
 	id := fs.String("id", "", "送り直すときに、前と同じものを指定します（--requestのとき）")
-	ownerAction := fs.String("owner-action", "", "受け取りが遅れたときに確認待ちに出す操作")
 	notice := fs.Bool("notice", false, "担当を替えず、調整の連絡を届けます")
-	child := fs.String("after-child", "", "このWebの発言から始めた調査担当の会話ID")
-	runReserved := fs.Bool("run-reserved", false, "調査担当の終了通知から、予約した引き継ぎを届けます")
-	cancelReserved := fs.Bool("cancel-reserved", false, "本人確認済みのWeb発言から、まだ始まっていない引き継ぎを取り消します")
+	do := fs.String("do", "", "受け手にしてほしいこと。届いた文面の2行目に「あなたがすること」として出ます。省くと、連絡なら「返事は要りません」、申し送りなら「続きを引き継いで進めてください」になります")
+	about := fs.String("about", "", "連絡の用件のタスクのID。--taskとは別のタスクの用件で、--taskの担当へ知らせるときに指定します（--noticeのとき）")
 	if err := fs.Parse(args); err != nil {
 		return err
-	}
-	if *runReserved || *cancelReserved {
-		if *requestID == "" || *to != "" || *profile != "" || *child != "" || *ownerAction != "" || *notice || fs.NArg() != 0 ||
-			*runReserved && (*cancelReserved || *taskID != "" || *id != "") || *cancelReserved && (*taskID == "" || *id == "") {
-			return errors.New(tellUsage)
-		}
-		if *cancelReserved {
-			return tellReservation("cancel", map[string]string{"id": *id, "request": *requestID, "task": *taskID})
-		}
-		return tellReservation("release", map[string]string{"request": *requestID})
 	}
 	text := strings.Join(fs.Args(), " ")
 	if text == "" {
@@ -431,19 +454,9 @@ func runTell(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *child != "" {
-		if *requestID == "" || *taskID == "" || *to == "" || *profile == "" || *notice || *ownerAction != "" {
-			return errors.New(tellUsage)
-		}
-		if *id == "" {
-			*id = "tell-" + request.NewToken()
-		}
-		return tellReservation("reserve", map[string]string{"id": *id, "request": *requestID, "task": *taskID,
-			"to": *to, "profile": *profile, "child": *child, "text": text})
-	}
 	if *requestID != "" {
-		if *to == "" || *taskID != "" || *ownerAction != "" || *notice {
-			return errors.New("--requestには--toで宛先を指定してください。--task、--owner-action、--noticeは一緒に使えません")
+		if *to == "" || *taskID != "" || *notice {
+			return errors.New("--requestには--toで宛先を指定してください。--taskと--noticeは一緒に使えません")
 		}
 		return tellDevice(*id, *requestID, *to, *profile, text)
 	}
@@ -453,11 +466,11 @@ func runTell(args []string) error {
 	var out struct {
 		Handover handover.Handover `json:"handover"`
 	}
-	body := map[string]string{"task": *taskID, "next": *to, "then": text, "owner_action": *ownerAction}
+	if *about != "" && (!*notice || *taskID == "") {
+		return errors.New("--aboutは、--taskと--noticeを付けた連絡にだけ使えます")
+	}
+	body := map[string]string{"task": *taskID, "next": *to, "then": text, "about": *about, "do": *do}
 	if *notice {
-		if *ownerAction != "" {
-			return errors.New("--noticeと--owner-actionは一緒に使えません")
-		}
 		body["kind"] = handover.KindNotice
 	}
 	if err := apiCall("POST", "/api/handovers", body, &out); err != nil {
@@ -467,24 +480,6 @@ func runTell(args []string) error {
 	fmt.Printf("申し送り%sを預かりました。宛先は%sです。\n", w.ID, w.DestinationLabel())
 	fmt.Printf("lacia wait show %sで、申し送りの状況と、だれが受け取りを知らせたかを確かめられます。\n", w.ID)
 	fmt.Println("20分たっても受け取りの知らせがなければ、遅れを記録します。")
-	return nil
-}
-
-func tellReservation(action string, body map[string]string) error {
-	var out struct{ ID, To, Status, Label string }
-	if err := apiCall("POST", "/api/chat/tells/"+action, body, &out); err != nil {
-		if action == "reserve" {
-			var status *apiStatusError
-			if !errors.As(err, &status) {
-				return fmt.Errorf("%w\n登録できたか分からないときは、--id %sを付けて同じ予約を確かめてください", err, body["id"])
-			}
-		}
-		return err
-	}
-	fmt.Printf("引き継ぎ%s（%s）は「%s」です。\n", out.ID, out.To, out.Label)
-	if out.Status == schedule.Reserved {
-		fmt.Println("予約から30分以内に、調査担当の終了通知への対応中に引き継ぎを届けます。")
-	}
 	return nil
 }
 

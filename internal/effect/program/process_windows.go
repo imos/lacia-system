@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/signal"
 	"sync"
 	"unsafe"
 
@@ -11,6 +12,11 @@ import (
 )
 
 func replace(_ Program, path string, args, env []string) error {
+	// Ctrl+C reaches the program, which shares the console; this process
+	// waits for it to end instead of ending first.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
 	cmd := Program{name: path}.Command(context.Background(), args...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

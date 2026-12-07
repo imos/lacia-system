@@ -43,7 +43,7 @@
 | 記録を置けない場所 | `Documents`、`Desktop`、`Downloads`と、iCloudが同期する場所 | ありません | OneDriveが同期する場所 | ありません |
 | タイムゾーン | `TZ`か`/etc/localtime`のリンク先 | `TZ`か`/etc/localtime`のリンク先 | レジストリーの名前を、WindowsのICUで変えます | `TZ`か`/etc/localtime`のリンク先 |
 
-導入と更新も、OSで違います。macOSとLinuxでは、リリースを導入のスクリプト（`install.sh`）で入れ、`~/.local/bin/lacia`にリンクを置きます。Windowsでは、リリースを`install.ps1`で入れ、リンクの代わりに、サーバーが`~/.lacia/bin`をオーナーさんの`PATH`に足します。動いている実行ファイルは`lacia.previous.exe`へ移してから入れ替えます。ソースから入れた端末（[Windowsにソースから入れる](install.md#windowsにソースから入れる)）は、更新もソースから行います。この違いは、`cmd/lacia`の`install_windows.go`と`install_other.go`にあります。足りないソフトを入れる方法の違いは、`setup_tools_windows.go`と`setup_tools_unix.go`にあります。
+導入と更新も、OSで違います。macOSとLinuxでは、リリースを導入のスクリプト（`install.sh`）で入れ、`~/.local/bin/lacia`にリンクを置きます。Windowsでは、リリースを`install.ps1`で入れ、リンクの代わりに、サーバーが`~/.lacia/bin`をオーナーさんの`PATH`に足します。動いている実行ファイルは`lacia.previous.exe`へ移してから入れ替えます。入口（`~/.local/bin/lacia.exe`）も、動いているものは名前を変えてから入れ替えます（[入口とバージョン](install.md#入口とバージョン)）。ソースから入れた端末（[Windowsにソースから入れる](install.md#windowsにソースから入れる)）は、更新もソースから行います。この違いは、`cmd/lacia`の`install_windows.go`と`install_other.go`にあります。足りないソフトを入れる方法の違いは、`setup_tools_windows.go`と`setup_tools_unix.go`にあります。
 
 ## そのOSにない機能
 
@@ -79,7 +79,7 @@
 
 ## CIで確かめていること
 
-CI（`.github/workflows/check.yml`）は、3つのOSで動きます。
+開発用リポジトリーのプルリクエストでは、Linuxでテストと`go vet`を動かします。配布前、手動実行、公開版のCIでは、`.github/workflows/check.yml`の検査を3つのOSで動かします。
 
 - Linuxでは、`gofmt`と`go vet ./...`を動かし、`GOOS`をdarwinとwindowsにした`go vet ./...`も動かします。どこからも呼ばれない関数がないことを、`GOOS`をlinux、darwin、windowsにした`deadcode`で確かめます。そのあと`go test ./...`を動かし、systemdのユーザー単位の登録を、実際に登録してから外します。
 - Windowsでは、`go test ./...`を動かします。シェルのスクリプトを偽物にするテストは、テストの実行ファイルをコマンドの名前で置き、Git for Windowsの`sh`でスクリプトを動かします。そのほかに、CodexとのやりとりやファイルのロックをWindowsで試し、タスクスケジューラへの登録と削除を試し、ソースからの導入、更新、サーバーの起動、取り除きまでを通して動かします。Arm64向けのビルドも確かめます。

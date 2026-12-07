@@ -21,7 +21,7 @@ func TestTaskPageHandoverPlacement(t *testing.T) {
 		{name: "delivered", item: handover.Handover{State: handover.Delivered, DeliveredAt: time.Now()}, upper: true},
 		{name: "late", item: handover.Handover{State: handover.ToldDelivered, Told: time.Now()}, upper: true},
 		{name: "failed before receipt", item: handover.Handover{State: handover.Delivered, Ended: time.Now(), ExitCode: 1}, upper: true},
-		{name: "expired", item: handover.Handover{State: handover.Skipped, Told: time.Now(), OwnerAction: "新しい宛先を指定してください。"}, upper: true},
+		{name: "expired", item: handover.Handover{State: handover.Skipped, Told: time.Now()}, upper: true},
 		{name: "destination ended", item: handover.Handover{State: handover.Skipped, Told: time.Now(), TargetEnded: time.Now()}, upper: true},
 		{name: "superseded expiry", item: handover.Handover{State: handover.Skipped, Told: time.Now()}, next: true},
 		{name: "receipt pending claim", item: handover.Handover{State: handover.Acked, ClaimPending: true}, upper: true},
@@ -80,9 +80,6 @@ func TestTaskPageHandoverPlacement(t *testing.T) {
 			}
 			if !tc.upper && !tc.next && strings.Contains(upper, "<h2>申し送り</h2>") {
 				t.Fatal("empty handover section appeared above the task body")
-			}
-			if item.OwnerAction != "" && !strings.Contains(upper, item.OwnerAction) {
-				t.Fatal("required owner action was missing from the task header")
 			}
 
 			_, record, _ := get(t, handler, "/api/handovers?task="+item.TaskID+"&all=1")

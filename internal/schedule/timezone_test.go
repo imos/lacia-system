@@ -29,9 +29,9 @@ func scheduleFixture(t *testing.T, zone, definition string) (string, string) {
 
 func TestMultipleTimesAndClosedTask(t *testing.T) {
 	loc, _ := time.LoadLocation("America/New_York")
-	root, _ := scheduleFixture(t, loc.String(), "daily: 17:00, 09:00\ntask: T1001\n")
+	root, _ := scheduleFixture(t, loc.String(), "schedule: every day 17:00,09:00\ntask: T1001\n")
 	jobs := Load(root)
-	if jobs[0].Daily != "09:00, 17:00" || jobs[0].Task != "T1001" {
+	if jobs[0].Schedule != "every day 09:00,17:00" || jobs[0].Task != "T1001" {
 		t.Fatal(jobs)
 	}
 	var got []Job
@@ -53,7 +53,7 @@ func TestMultipleTimesAndClosedTask(t *testing.T) {
 }
 
 func TestSituationExpiryUsesRepositoryDate(t *testing.T) {
-	root, _ := scheduleFixture(t, "America/New_York", "daily: 09:00\n")
+	root, _ := scheduleFixture(t, "America/New_York", "schedule: every day 09:00\n")
 	os.MkdirAll(filepath.Join(root, "memory"), 0755)
 	text := "- 2026-11-23〜2026-11-24：旅行です。\n- 2026-11-01〜2026-11-23：古い予定です。\n- 2026-99-01〜2026-99-02：日付が不正です。\n通常の行です。\n"
 	file := filepath.Join(root, "memory/now.md")
@@ -74,7 +74,7 @@ func TestSituationExpiryUsesRepositoryDate(t *testing.T) {
 }
 
 func TestInvalidTimesAndDefinition(t *testing.T) {
-	for _, definition := range []string{"daily: 09:00, 09:00\n", "daily: 09:00, 25:00\n", "at: 2026-11-24 17:00\n", "daily: 09:00\ntask: invalid\n"} {
+	for _, definition := range []string{"daily: 09:00, 25:00\n", "at: 2026-11-24 17:00\n", "schedule: every day 09:00\ntask: invalid\n"} {
 		root, _ := scheduleFixture(t, "America/New_York", definition)
 		if job := Load(root)[0]; job.Err == "" || job.Enabled {
 			t.Errorf("accepted %s", definition)

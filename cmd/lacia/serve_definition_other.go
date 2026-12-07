@@ -19,7 +19,7 @@ func serveDefinition(c *serveConfig, bin, label string) (platform.ServiceDef, er
 		Binary: bin,
 		Args:   []string{"serve", "--config", *c.str("config")},
 		Env:    serviceEnv(),
-		Log:    serveLog(),
+		Log:    serveLog(c.root),
 	}, nil
 }
 

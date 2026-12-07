@@ -12,7 +12,7 @@ import (
 func TestScheduleProfileIsOnlyAName(t *testing.T) {
 	for _, profile := range []string{"cluster-read", "../private", "name --yolo", "default"} {
 		var j Job
-		err := parse("---\nevery: 10m\nprofile: "+profile+"\n---\n確認します。", &j)
+		err := parse("---\nschedule: every 10 minutes\nprofile: "+profile+"\n---\n確認します。", &j)
 		if (err == nil) != (profile == "cluster-read") {
 			t.Fatalf("%q: %v", profile, err)
 		}
@@ -62,7 +62,7 @@ func taskLocation() *time.Location { loc, _ := time.LoadLocation("Asia/Tokyo"); 
 
 func TestProfileParseRejectsCommandFragments(t *testing.T) {
 	var j Job
-	if err := parse("---\ndaily: 09:00\nprofile: x; touch /tmp/marker\n---\n確認します。", &j); err == nil || !strings.Contains(err.Error(), "profile") {
+	if err := parse("---\nschedule: every day 09:00\nprofile: x; touch /tmp/marker\n---\n確認します。", &j); err == nil || !strings.Contains(err.Error(), "profile") {
 		t.Fatal(err)
 	}
 }

@@ -7,7 +7,7 @@ import (
 
 func TestMattersTaskNamesAnotherRoutine(t *testing.T) {
 	definition := func(id, extra string) string {
-		return "---\nid: " + id + "\n" + extra + "daily: 09:00\n---\n確認します。"
+		return "---\nid: " + id + "\n" + extra + "schedule: every day 09:00\n---\n確認します。"
 	}
 	for _, c := range []struct {
 		name, source, target, want string

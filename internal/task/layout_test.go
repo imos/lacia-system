@@ -81,7 +81,7 @@ func TestHistoryEvents(t *testing.T) {
 	if _, _, err := s.Claim(created.ID, Owner{Label: "local-claude", Session: "825e5bc4"}, "local-claude", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PutFile(created.ID, ArtifactsDir, "plan.md", strings.NewReader("<計画> & 案\n"), "local-claude"); err != nil {
+	if _, err := s.PutFile(created.ID, ArtifactsDir, "plan.md", strings.NewReader("<計画>&案\n"), "local-claude"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Log(created.ID, Event{Type: EventRequest, Request: "ask-d67c831146e0a99c", Via: "コマンド", Text: "依頼を受け付けました（コマンド、ask-d67c831146e0a99c）。"}); err != nil {
@@ -106,7 +106,7 @@ func TestHistoryEvents(t *testing.T) {
 	want := []string{
 		`{"at":"2026-11-24T09:15:02+09:00","type":"created","by":"local-claude","status":"todo","text":"タスクを作りました。状態は「未着手」です。"}`,
 		`{"at":"2026-11-24T09:15:02+09:00","type":"status","by":"local-claude","from":"todo","to":"doing","owner":"local-claude","session":"825e5bc4","text":"状態を「未着手」から「進行中」に変えました。担当はlocal-claudeです。"}`,
-		`{"at":"2026-11-24T09:15:02+09:00","type":"file","by":"local-claude","action":"put","path":"artifacts/plan.md","bytes":15,"sha256":"`,
+		`{"at":"2026-11-24T09:15:02+09:00","type":"file","by":"local-claude","action":"put","path":"artifacts/plan.md","bytes":13,"sha256":"`,
 		`{"at":"2026-11-24T09:15:02+09:00","type":"request","request":"ask-d67c831146e0a99c","via":"コマンド","text":"依頼を受け付けました（コマンド、ask-d67c831146e0a99c）。"}`,
 		`{"at":"2026-11-24T09:15:02+09:00","type":"note","by":"local-claude","text":"計画を置きました。\n\n- 根拠にした指示は、2026-11-24のものです。"}`,
 		`{"at":"2026-11-24T09:15:02+09:00","type":"field","by":"Web","key":"priority","value":"high","text":"priorityを「high」にしました。"}`,
@@ -129,7 +129,7 @@ func TestHistoryEvents(t *testing.T) {
 	if bytes.Contains(data, []byte(`\u`)) {
 		t.Errorf("text was escaped:\n%s", data)
 	}
-	if !strings.Contains(lines[2], `"text":"artifacts/plan.mdを置きました（15バイト、sha256 `) {
+	if !strings.Contains(lines[2], `"text":"artifacts/plan.mdを置きました（13バイト、sha256 `) {
 		t.Errorf("file event = %s", lines[2])
 	}
 	if line, _ := MarshalEvent(Event{Type: EventNote, Text: "<a> & b"}); !strings.Contains(string(line), `"<a> & b"`) {

@@ -12,6 +12,33 @@ import (
 	"time"
 )
 
+// albSiteServer serves s at an ALB-fronted site and returns a signer of the
+// ALB's assertions for an email.
+func albSiteServer(t *testing.T, s *Server) (http.Handler, func(email string) string) {
+	t.Helper()
+	a, private, _ := albFixture(t)
+	config, err := json.Marshal(a.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Site, s.WebOwnerALB = "https://lacia.example.test", string(config)
+	h, err := s.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ownerWebGate.alb = a
+	return h, func(email string) string {
+		header, err := json.Marshal(map[string]any{
+			"alg": "ES256", "kid": testALBKID, "signer": a.config.Signer, "iss": a.config.Issuer,
+			"client": a.config.Client, "exp": strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return albToken(t, private, string(header), `{"sub":"signed-subject","email":"`+email+`","email_verified":true}`, false)
+	}
+}
+
 // With web-owner-alb, a request addressed to the site passes only with the
 // ALB's signature, since any caller in the cluster can write the host.
 func TestSiteRequestsNeedTheALBSignature(t *testing.T) {

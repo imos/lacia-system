@@ -153,6 +153,7 @@ func receiptOutcomeLabel(receipt routine.Receipt, run schedule.Run) string {
 type routinePage struct {
 	routineRow
 	ActionsEnabled bool
+	SchedulePlan   string // the canonical schedule, its meaning and the next runs
 	Token          string
 	Flash          string
 	Months         []string
@@ -163,8 +164,13 @@ type routinePage struct {
 	Executions     []schedule.Execution
 	Requests       []request.Exchange
 	Handoffs       []task.Task
-	PromptHTML     template.HTML
-	DefinitionURL  string
+	// OwnTasks are the tasks the routine has opened, the open one first.
+	OwnTasks   []task.Task
+	PromptHTML template.HTML
+	// Dir is the routine's directory, where the links in its replies count
+	// from.
+	Dir           string
+	DefinitionURL string
 	// Definition tells which parts come with lacia and which are the records'.
 	Definition schedule.Definition
 	Source     string
@@ -188,7 +194,6 @@ type routineTaskPart struct {
 	Notes         template.HTML
 	Artifacts     []artifactInfo
 	Stored        []artifactInfo
-	Warnings      []task.Warning
 }
 
 // routineStatusLabel names the status of a routine's task. Waiting is the
@@ -236,8 +241,6 @@ func (s *Server) routineTaskPart(t task.Task, lines []task.Line) *routineTaskPar
 	if notes, err := os.ReadFile(filepath.Join(dir, task.NotesFile)); err == nil {
 		part.Notes = renderMarkdown(string(notes), t.Dir)
 	}
-	part.Warnings = append(task.Check(t, s.Store.Files(t)), task.Lint(t.Body)...)
-	part.Warnings = append(part.Warnings, s.Store.FileWarnings(t)...)
 	return part
 }
 
@@ -256,7 +259,7 @@ func (s *Server) apiRoutineDefinition(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("%sという定期タスクは見つかりません", id)})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"text": definition.Text(s.Version, s.Now())})
+	writeJSON(w, http.StatusOK, map[string]any{"text": definition.Text(s.Version, s.Now()), "enabled": definition.Enabled && definition.Err == "", "schedule": definition.Schedule})
 }
 
 type routineList struct {
@@ -326,7 +329,7 @@ func (s *Server) addRoutineTaskReviews(sec *Section, now time.Time) {
 		if next == "" {
 			next = "タスクの本文で、お願いしたいことを確かめてください。"
 		}
-		row := Row{Task: t, Routine: true, ListStatus: task.Review, URL: schedule.RoutineURL(t.ID), RoutineTaskNext: next}
+		row := Row{Task: t, Routine: true, URL: schedule.RoutineURL(t.ID), RoutineTaskNext: next}
 		row.setStatusAge(now, recordedStatusTime(taskEvents(s.Store.Root(), t), task.Review))
 		addSectionRow(sec, row)
 	}
@@ -370,7 +373,7 @@ func (s *Server) addRoutineReview(sec *Section, troubles []schedule.Trouble, now
 			title = job.ID
 		}
 		row := Row{Task: task.Task{ID: job.ID, Title: title, Area: job.Area, Status: task.Review}, Routine: true,
-			ListStatus: task.Review, URL: schedule.RoutineURL(job.ID), RoutineIssues: issues}
+			URL: schedule.RoutineURL(job.ID), RoutineIssues: issues}
 		if asks {
 			row.setStatusAge(now, recordedStatusTime(taskEvents(s.Store.Root(), routineTask), task.Review))
 			row.RoutineTaskNext = summary(routineTask.Next(), 110)
@@ -431,7 +434,7 @@ func (s *Server) routine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	health := schedule.HealthOf(s.Store.Root(), job.Name)
-	page := routinePage{routineRow: routineRow{Job: job, Snapshot: snap, Problem: health.LatestExecution, Next: job.Next(s.Now())}, ActionsEnabled: s.routineActions(), Flash: r.URL.Query().Get("flash"), Months: schedule.Months(s.Store.Root(), job.Name), Health: health}
+	page := routinePage{routineRow: routineRow{Job: job, Snapshot: snap, Problem: health.LatestExecution, Next: job.Next(s.Now())}, SchedulePlan: job.Plan(s.Now()), ActionsEnabled: s.routineActions(), Flash: r.URL.Query().Get("flash"), Months: schedule.Months(s.Store.Root(), job.Name), Health: health}
 	if !page.ActionsEnabled {
 		page.Token, err = s.routineToken(job.Name, snap.LatestSequence, 0)
 		if err != nil {
@@ -440,7 +443,8 @@ func (s *Server) routine(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	definition := filepath.ToSlash(job.Path)
-	page.PromptHTML = renderMarkdown(job.Prompt, path.Dir(definition))
+	page.Dir = path.Dir(definition)
+	page.PromptHTML = renderMarkdown(job.Prompt, page.Dir)
 	if definition != "" {
 		page.DefinitionURL = "/files/" + escapePath(definition)
 	}
@@ -494,6 +498,12 @@ func (s *Server) routine(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Execution = s.routineExecutions(job, page.Executions)
 	page.Handoffs = s.routineHandoffs(job.ID, page.Months, unfinishedTasks(s.Store.List()))
+	if s.Store.KeepsTasks() {
+		page.OwnTasks = ownTasksShown(s.Store.RoutineTasks(job.ID))
+		if page.RoutineTask == nil && len(page.OwnTasks) > 0 && !page.OwnTasks[0].Status.Closed() {
+			page.MatterStatus = taskListLabel(page.OwnTasks[0].Status)
+		}
+	}
 	if s.Requests != nil {
 		page.Requests = s.Requests.Exchanges(s.Requests.Recent(0, job.Name, false))
 	}
@@ -774,4 +784,10 @@ func (s *Server) recentRoutineReviews() []routineRecent {
 		rows = rows[:8]
 	}
 	return rows
+}
+
+// ownTasksShown puts the open own task first and keeps the five latest.
+func ownTasksShown(tasks []task.Task) []task.Task {
+	sort.SliceStable(tasks, func(i, j int) bool { return !tasks[i].Status.Closed() && tasks[j].Status.Closed() })
+	return tasks[:min(len(tasks), 5)]
 }

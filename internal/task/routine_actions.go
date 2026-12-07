@@ -199,13 +199,17 @@ func (s *Store) MergeRoutineActions(id string, observation RoutineObservation) (
 	if s.noTasks {
 		return Task{}, ErrNoTasks
 	}
-	if !ValidRoutineID(id) || observation.At.IsZero() {
-		return Task{}, fmt.Errorf("定期タスクのIDと観測時刻が必要です")
+	if !ValidID(id) || observation.At.IsZero() {
+		return Task{}, fmt.Errorf("定期タスクかそのタスクのIDと、観測時刻が必要です")
 	}
+	own := false
 	if t, err := s.Get(id); err == nil && !t.Routine {
-		return Task{}, ErrNotFound
+		if t.RoutineOf == "" {
+			return Task{}, ErrNotFound
+		}
+		own = true
 	}
-	if _, err := s.Get(id); errors.Is(err, ErrNotFound) {
+	if _, err := s.Get(id); errors.Is(err, ErrNotFound) && ValidRoutineID(id) {
 		if len(observation.Actions) == 0 {
 			return Task{}, nil
 		}
@@ -218,7 +222,7 @@ func (s *Store) MergeRoutineActions(id string, observation RoutineObservation) (
 	} else if err != nil {
 		return Task{}, err
 	}
-	t, _, err := s.update(id, func(doc *Doc, _ time.Time) (Event, error) {
+	t, _, err := s.update(id, func(doc *Doc, now time.Time) (Event, error) {
 		state, err := readRoutineActions(*doc)
 		if err != nil {
 			return Event{}, err
@@ -248,6 +252,16 @@ func (s *Store) MergeRoutineActions(id string, observation RoutineObservation) (
 		if !ownerNeeded && before == Review && state.ManagedReview {
 			after, state.ManagedReview = Waiting, false
 		}
+		// An own task whose gathered items are all settled, with nobody's
+		// turn and nothing left on its checklist, has done its work. The
+		// next finding opens a new one.
+		if own && after == Waiting && len(state.Items) == 0 && !hasOpenItem(doc.Body) {
+			doc.Body = withRoutineActionBlock(doc.Body, state)
+			if err := saveRoutineActionState(doc, state); err != nil {
+				return Event{}, err
+			}
+			return changeStatus(doc, now, before, Done, routineActionActor, "実行から分かったことが、すべて片づきました。"), nil
+		}
 		if changed {
 			doc.Body = withRoutineActionBlock(doc.Body, state)
 		}
@@ -261,6 +275,15 @@ func (s *Store) MergeRoutineActions(id string, observation RoutineObservation) (
 		return Event{Type: EventFile, By: routineActionActor, Action: "wrote", Path: TaskFile, Text: "定期タスクの実行結果を、対応の一覧に反映しました。"}, nil
 	})
 	return t, err
+}
+
+func hasOpenItem(body string) bool {
+	for _, item := range checkItems(body) {
+		if !item.done {
+			return true
+		}
+	}
+	return false
 }
 
 func applyRoutineObservation(state *routineActionState, observation RoutineObservation) (changed, notify bool) {

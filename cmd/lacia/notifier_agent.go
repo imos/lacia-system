@@ -133,3 +133,11 @@ func uninstallNotifier(ctx context.Context, tools *disk.Dir) error {
 	}
 	return service.Unregister(ctx, label)
 }
+
+// agentService is the registration of lacia agent that lacia setup
+// --notifier makes.
+func agentService() string { return agentLabel() }
+
+// notifierAgent is the launchd agent of the menu-bar app, which is only
+// on macOS.
+func notifierAgent(string) string { return "" }

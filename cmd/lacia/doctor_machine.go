@@ -13,7 +13,6 @@ import (
 
 	"github.com/imos/lacia-system/internal/agentcli"
 	"github.com/imos/lacia-system/internal/effect/program"
-	"github.com/imos/lacia-system/internal/home"
 	"github.com/imos/lacia-system/internal/platform"
 	"github.com/imos/lacia-system/internal/web"
 )
@@ -35,9 +34,6 @@ func machineIssues(ctx context.Context, c *serveConfig, terminal bool) []web.Mac
 	var issues []web.MachineIssue
 	add := func(problem, fix, section string) {
 		issues = append(issues, web.MachineIssue{Problem: problem, Fix: fix, Guide: guide(section)})
-	}
-	if moves := home.Moves(os.Getenv); len(moves) > 0 {
-		add("端末の設定を、以前のバージョンの置き場所から読んでいます。", strings.Join(moves, "\n"), "moves")
 	}
 	path := os.Getenv("PATH")
 	var service platform.ServiceStatus
@@ -79,7 +75,7 @@ func machineIssues(ctx context.Context, c *serveConfig, terminal bool) []web.Mac
 	if serviceErr == nil && !service.Enabled && !service.Running {
 		add("ログインのときにサーバーを起動する登録が、ありません。", "lacia setup", "server")
 	} else if !serving(c) {
-		add("サーバーが応えません。", "ログ（"+serveLog()+"）を見てください。直したら、lacia setup", "server")
+		add("サーバーが応えません。", "ログ（"+serveLog(c.root)+"）を見てください。直したら、lacia setup", "server")
 	}
 	if *c.on("git-sync") {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -101,7 +97,6 @@ var guideSections = map[string]string{
 	"path":   "lacia-が見つからない",
 	"server": "サーバーが動いていない",
 	"github": "github-へつなぐ",
-	"moves":  "ひな形から入れた-mac-を移す",
 }
 
 func guide(section string) string {
@@ -124,7 +119,7 @@ func machineReport(out io.Writer, c *serveConfig) int {
 	if release != "" {
 		rev = release + "（" + rev + "）"
 	}
-	fmt.Fprintf(out, "  バージョン: %s\n  記録: %s\n  端末の設定: %s\n  ログ: %s\n", rev, c.root, *c.str("config"), serveLog())
+	fmt.Fprintf(out, "  バージョン: %s\n  記録: %s\n  端末の設定: %s\n  ログ: %s\n", rev, c.root, *c.str("config"), serveLog(c.root))
 	state := "応えません"
 	if serving(c) {
 		state = "動いています"

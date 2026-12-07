@@ -48,15 +48,11 @@ func (s *serveRun) startChat(deliverCommand commandDiscordDelivery) error {
 	replyToWork := func(r request.Request) {
 		server.FinishTaskRequest(r)
 		server.FinishRoutineRequest(r)
-		if server.FinishReadyReview(r) {
-			return
-		}
 		if s.answers {
 			web.ReplyToPeer(s.ctx, nil, s.peerURL, queue, r)
 		}
 	}
 	queue.Finished = replyToWork
-	server.RecoverTaskCloseouts()
 	if !*c.on("discord") {
 		return nil
 	}
@@ -65,7 +61,7 @@ func (s *serveRun) startChat(deliverCommand commandDiscordDelivery) error {
 
 func (s *serveRun) startDiscord(replyToWork func(request.Request), deliverCommand commandDiscordDelivery) error {
 	server, queue := s.server, s.queue
-	bot, err := newDiscord(s.state, "discord.json", s.family, queue, s.store.Location())
+	bot, err := newDiscord(s.state, "discord.json", *s.c.str("profile"), s.family, queue, s.store.Location())
 	if err != nil {
 		return err
 	}

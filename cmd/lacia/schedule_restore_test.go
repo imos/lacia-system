@@ -40,7 +40,7 @@ func TestScheduleRestorePinsDeviceAcrossRoutingChanges(t *testing.T) {
 				t.Fatal(err)
 			}
 			slot := time.Now()
-			job := schedule.Job{Name: "daily", To: "mac-claude", Daily: "06:00", Slot: slot, ReplyTo: "discord:snapshot"}
+			job := schedule.Job{Name: "daily", To: "mac-claude", Schedule: "every day 06:00", Slot: slot, ReplyTo: "discord:snapshot"}
 			id := "sched-daily-2026-11-24-0600"
 			if err := d.Enqueue(id, job, "snapshot prompt", slot); err != nil {
 				t.Fatal(err)
@@ -93,7 +93,7 @@ func TestScheduleRestoreDoesNotReplayStartedLocalWithoutQueueRecord(t *testing.T
 	}
 	now := time.Now()
 	id := "sched-local-2026-11-24-0600"
-	job := schedule.Job{Name: "S1001", Daily: "06:00", Slot: now}
+	job := schedule.Job{Name: "S1001", Schedule: "every day 06:00", Slot: now}
 	if err := d.Enqueue(id, job, "prompt", now); err != nil {
 		t.Fatal(err)
 	}

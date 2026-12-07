@@ -36,7 +36,7 @@ func (s *Store) ReviewUnfinishedRequest(id, requestID string) (bool, error) {
 				return Event{}, nil
 			}
 		}
-		const reason = "依頼への返事のあと、窓口に見直しを頼みましたが、担当や再開の条件がないままタスクが進行中でした。"
+		const reason = "依頼への返事のあと、担当や再開の条件がないままタスクが進行中でした。"
 		next := OwnerName + "、依頼への返事とタスクの記録を見て、続ける作業があるか確かめてください。"
 		doc.Body = unfinishedRequestBody(doc.Body, next)
 		event := changeStatus(doc, now, Doing, Review, "依頼後の確認", reason)

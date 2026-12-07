@@ -6,7 +6,6 @@ import (
 	"html/template"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,11 +14,11 @@ import (
 
 type selfData struct {
 	Document string
-	// Improvements are the candidates for mending the mechanism, newest first.
-	Improvements []self.Improvement
-	Notes        []self.Note
-	Nights       []self.Night
-	At           string
+	Notes    []self.Note
+	Nights   []self.Night
+	At       string
+	// Memory lists the memories she reads only when they are needed.
+	Memory memoryShelf
 }
 
 // withSelf and withSelfAPI answer for a server that keeps no record of her
@@ -48,17 +47,12 @@ func (s *Server) withSelfAPI(next http.HandlerFunc) http.HandlerFunc {
 // selfPage shows her view as it stands, what she jotted down today, and what
 // each night changed.
 func (s *Server) selfPage(w http.ResponseWriter, r *http.Request) {
-	improvements := s.Self.Improvements()
-	slices.Reverse(improvements)
-	if len(improvements) > 10 {
-		improvements = improvements[:10]
-	}
 	at := ""
 	if s.Self.Ready() {
 		at = s.Self.At
 	}
-	s.render(w, http.StatusOK, "self", "レイシアのこと", selfData{Document: selfDisplayDocument(s.Self.Document()), Improvements: improvements, Notes: s.Self.Notes(),
-		Nights: s.Self.History(14), At: at})
+	s.render(w, http.StatusOK, "self", "レイシアのこと", selfData{Document: selfDisplayDocument(s.Self.Document()), Notes: s.Self.Notes(),
+		Nights: s.Self.History(14), At: at, Memory: memoryList(s.Store.Root())})
 }
 
 // selfDraft shows the text of a night whose result was not used.
@@ -92,39 +86,10 @@ func (s *Server) apiSelfTidy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "その日のやり取りを整理した記録は見つかりませんでした"})
 }
 
-// apiSelfImprovements lists the candidates for mending the mechanism.
-func (s *Server) apiSelfImprovements(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"improvements": s.Self.Improvements()})
-}
-
-// apiDecideSelfImprovement records whether a candidate became a task.
-func (s *Server) apiDecideSelfImprovement(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Outcome, Task, Note string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
-		return
-	}
-	if in.Task = strings.TrimSpace(in.Task); in.Outcome == self.ImproveTask && in.Task != "" {
-		t, err := s.Store.Get(in.Task)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		in.Task = t.ID
-	}
-	got, err := s.Self.DecideImprovement(r.PathValue("id"), in.Outcome, in.Task, in.Note)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, got)
-}
-
 // apiSelfNote is for Lacia herself, through `lacia notice`.
 func (s *Server) apiSelfNote(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Text, Task string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	if in.Task = strings.TrimSpace(in.Task); in.Task != "" {
@@ -156,17 +121,6 @@ func (s *Server) apiSelfSleep(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"started": time.Now().Format(time.RFC3339)})
 }
 
-// apiSelfDates writes the days on the items of a document that has none
-// yet. The nightly rewrite would do the same; this is for not waiting.
-func (s *Server) apiSelfDates(w http.ResponseWriter, _ *http.Request) {
-	changed, err := s.Self.Date()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"changed": changed})
-}
-
 // apiSelfCore is the chat side's door for the part of her view both modes
 // share. The task side reads it before its own rewrite.
 func (s *Server) apiSelfCore(w http.ResponseWriter, _ *http.Request) {
@@ -184,8 +138,7 @@ func (s *Server) apiSetSelfCore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct{ Core string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": invalidJSONMessage})
+	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
 	changed, err := s.Self.SetCore(in.Core)
@@ -229,6 +182,8 @@ var itemDate = regexp.MustCompile(`(<li>(?:\s*<p>)?)\[(\d{4}-\d{2}-\d{2})\] ?`)
 
 // selfMarkdown renders her document, with the day each item last changed
 // set small before its text.
+// The document is memory/self.md, so its links count from memory/, the
+// same as in Git (T1475).
 func selfMarkdown(text string) template.HTML {
-	return template.HTML(itemDate.ReplaceAllString(string(renderMarkdown(text, "")), `$1<span class="item-date">$2</span> `))
+	return template.HTML(itemDate.ReplaceAllString(string(renderMarkdown(memorySources(text), memoryDir)), `$1<span class="item-date">$2</span> `))
 }

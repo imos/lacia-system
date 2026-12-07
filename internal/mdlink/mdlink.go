@@ -55,3 +55,24 @@ func Resolve(from, dest string) (target, fragment string, ok bool) {
 	}
 	return target, fragment, true
 }
+
+// placedAt is the mark at the head of a draft that is to be placed
+// elsewhere, such as a page for memory/ kept in a task's artifacts/:
+// <!-- lacia:links-from memory/ -->. Its links count from that directory
+// (T1475).
+var placedAt = regexp.MustCompile(`^<!--\s*lacia:links-from\s+(\S+?)/?\s*-->\s*$`)
+
+// LinksFrom is the repository directory the links of the file at rel (a
+// repository path) with the given text count from: the directory the
+// draft's mark names, or else the file's own.
+func LinksFrom(rel, text string) string {
+	lines := strings.SplitN(text, "\n", 6)
+	for _, line := range lines[:min(5, len(lines))] {
+		if m := placedAt.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			if dir := path.Clean(m[1]); dir != "." && !strings.HasPrefix(dir, "..") && !strings.HasPrefix(dir, "/") {
+				return dir
+			}
+		}
+	}
+	return path.Dir(rel)
+}

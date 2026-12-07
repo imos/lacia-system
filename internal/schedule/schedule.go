@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,32 +19,38 @@ import (
 	"github.com/imos/lacia-system/internal/task"
 )
 
-// Job is a fixed-ID routine definition or a legacy schedule.
+// Job is a fixed-ID routine definition.
 type Job struct {
-	ID          string   // stable S-series identity; empty for legacy schedules
+	ID          string   // stable S-series identity
 	Area        string   // optional display grouping
 	Output      string   // matters, task, or none
 	CheckResult bool     // require an explicit structured coverage report
 	CheckScopes []string // expected scopes, captured with each execution
 	LegacyName  string   // old slug; keeps queued request IDs and boundaries stable
 	MattersTask string   // another routine whose task collects this routine's matters
-	WeekdayMask uint8    // zero means every day
 	Path        string   // repository-relative definition path
 	Profile     string   // machine-local execution profile; empty preserves existing behavior
 	To          string   // destination; omitted for the server default
 	Name        string
 	Title       string
-	Every       time.Duration // run every interval, aligned to local midnight
-	Daily       string        // local times, in ascending order
-	Task        string        // the task the job belongs to; it stops when the task is closed
-	location    *time.Location
-	Side        bool   // use the side conversation, not the main one
-	Command     bool   `json:",omitempty"` // run the command configured for this routine on the server
-	Builtin     bool   `json:",omitempty"` // run the work the server itself has for this routine, without a conversation
-	ReplyTo     string // where the result goes: "chat" or "discord:<channel>"
-	Enabled     bool
-	Prompt      string
-	Err         string // why the definition cannot be used
+	// Every is the interval of a schedule that is one plain interval rule,
+	// such as "every 10 minutes": a command routine runs by it.
+	Every time.Duration
+	// Schedule is the canonical text of the rules the job runs by.
+	Schedule string
+	// Warning tells that schedule is not written in its canonical form, or
+	// repeats a rule. The job still runs.
+	Warning  string
+	daysOff  map[string]bool // days off besides holidays, from the records
+	Task     string          // the task the job belongs to; it stops when the task is closed
+	location *time.Location
+	Side     bool   // use the side conversation, not the main one
+	Command  bool   `json:",omitempty"` // run the command configured for this routine on the server
+	Builtin  bool   `json:",omitempty"` // run the work the server itself has for this routine, without a conversation
+	ReplyTo  string // where the result goes: "chat" or "discord:<channel>"
+	Enabled  bool
+	Prompt   string
+	Err      string // why the definition cannot be used
 	// Late is set on a job handed to Submit when it runs well after its
 	// time: a note for the prompt, saying when it was due and what it
 	// stands for.
@@ -67,25 +72,12 @@ func (j Job) zone() *time.Location {
 
 // When describes the timing in Japanese.
 func (j Job) When() string {
-	days := ""
-	if j.WeekdayMask != 0 {
-		var names []string
-		for day := time.Sunday; day <= time.Saturday; day++ {
-			if j.WeekdayMask&(1<<day) != 0 {
-				names = append(names, weekdays[day])
-			}
+	if rules := j.plan(); len(rules) > 0 {
+		var parts []string
+		for _, r := range rules {
+			parts = append(parts, r.Japanese())
 		}
-		days = "毎週" + strings.Join(names, "、") + "曜日"
-	}
-	switch {
-	case j.Every > 0 && j.Every%time.Minute == 0:
-		return days + fmt.Sprintf("%d分ごと", j.Every/time.Minute)
-	case j.Every > 0:
-		return days + fmt.Sprintf("%g秒ごと", j.Every.Seconds())
-	case j.Daily != "" && days == "":
-		return "毎日" + j.Daily
-	case j.Daily != "":
-		return days + j.Daily
+		return strings.Join(parts, "、")
 	}
 	return "未設定"
 }
@@ -119,15 +111,19 @@ func loadIn(root string, cfg task.Config, loc *time.Location) []Job {
 	ids := map[string]int{}
 	aliases := map[string]int{}
 	used, _ := placed(root, cfg)
+	off, offErr := daysOff(cfg.BusinessDaysOff)
 	for _, p := range used {
 		id, area := p.id, p.area
 		if id == task.NightRoutineID {
 			continue
 		}
-		job := Job{Name: id, ID: id, Enabled: true, location: loc, Path: p.path}
+		job := Job{Name: id, ID: id, Enabled: true, location: loc, Path: p.path, daysOff: off}
 		layers, err := p.read(root, cfg)
 		if err == nil {
 			err = parse(layers.merged().String(), &job)
+		}
+		if err == nil && offErr != nil && job.usesBusinessDays() {
+			err = offErr
 		}
 		if err == nil && !task.ValidRoutineID(id) {
 			err = fmt.Errorf("定期タスクのディレクトリー名には、Sで始まる定期タスクのIDを使ってください")
@@ -183,17 +179,19 @@ func loadIn(root string, cfg task.Config, loc *time.Location) []Job {
 		}
 		jobs[i].Enabled = false
 	}
-	legacyPaths, _ := filepath.Glob(filepath.Join(root, "schedules", "*.md"))
-	sort.Strings(legacyPaths)
-	for _, path := range legacyPaths {
-		name := strings.TrimSuffix(filepath.Base(path), ".md")
-		if name == "README" {
-			continue
-		}
-		rel, _ := filepath.Rel(root, path)
-		jobs = append(jobs, Job{Name: name, Path: rel, Err: "形式2ではschedules/の定義は実行しません。areas/<領域>/routines/<ID>/routine.mdへ移してください"})
-	}
 	return jobs
+}
+
+// daysOff reads business_days_off of the records.
+func daysOff(dates []string) (map[string]bool, error) {
+	off := map[string]bool{}
+	for _, d := range dates {
+		if _, err := time.Parse(time.DateOnly, d); err != nil {
+			return nil, fmt.Errorf("記録の設定のbusiness_days_offにある%qは、2027-08-13のように日付で書いてください", d)
+		}
+		off[d] = true
+	}
+	return off, nil
 }
 
 // ValidLegacyName accepts the name a routine had before: the name of a
@@ -242,28 +240,6 @@ func parse(src string, job *Job) error {
 	default:
 		return fmt.Errorf("check_resultはtrueかfalseを指定してください")
 	}
-	if value := doc.Get("weekdays"); value != "" {
-		for _, word := range strings.Split(value, ",") {
-			switch strings.ToLower(strings.TrimSpace(word)) {
-			case "sun", "sunday", "日":
-				job.WeekdayMask |= 1 << time.Sunday
-			case "mon", "monday", "月":
-				job.WeekdayMask |= 1 << time.Monday
-			case "tue", "tuesday", "火":
-				job.WeekdayMask |= 1 << time.Tuesday
-			case "wed", "wednesday", "水":
-				job.WeekdayMask |= 1 << time.Wednesday
-			case "thu", "thursday", "木":
-				job.WeekdayMask |= 1 << time.Thursday
-			case "fri", "friday", "金":
-				job.WeekdayMask |= 1 << time.Friday
-			case "sat", "saturday", "土":
-				job.WeekdayMask |= 1 << time.Saturday
-			default:
-				return fmt.Errorf("weekdays %qはMon, Wedのように曜日を指定してください", value)
-			}
-		}
-	}
 	if job.LegacyName != "" && !ValidLegacyName(job.LegacyName) {
 		return fmt.Errorf("legacy_nameには旧予約の名前か旧IDを指定してください")
 	}
@@ -308,37 +284,8 @@ func parse(src string, job *Job) error {
 		}
 	}
 
-	timings := 0
-	if v := doc.Get("every"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d < time.Minute || d > 24*time.Hour || (24*time.Hour)%d != 0 {
-			return fmt.Errorf("every %qには、30mや2hのように、1分以上で24時間を割り切れる間隔を指定してください", v)
-		}
-		job.Every, timings = d, timings+1
-	}
-	if v := doc.Get("daily"); v != "" {
-		times := strings.Split(v, ",")
-		for i, clock := range times {
-			times[i] = strings.TrimSpace(clock)
-			if !clockPattern.MatchString(times[i]) {
-				return fmt.Errorf("daily %qはHH:MMの形で、複数あるときはコンマで区切って書いてください", v)
-			}
-		}
-		sort.Strings(times)
-		for i := 1; i < len(times); i++ {
-			if times[i] == times[i-1] {
-				return fmt.Errorf("dailyの時刻%qが重複しています", times[i])
-			}
-		}
-		job.Daily, timings = strings.Join(times, ", "), timings+1
-	}
-	// A job that runs once is not a schedule: it is a task that Lacia
-	// begins at a time (resume_on or review_at, with on_ready).
-	if doc.Get("at") != "" {
-		return fmt.Errorf("1回だけの仕事にはatを使えません。タスクに着手する日時を設定し、lacia task field <ID> on_ready startを実行してください")
-	}
-	if timings != 1 {
-		return fmt.Errorf("everyかdailyのどちらか1つを書いてください")
+	if err := parseTimings(doc, job); err != nil {
+		return err
 	}
 	switch doc.Get("conversation") {
 	case "", "main":
@@ -366,7 +313,7 @@ func parse(src string, job *Job) error {
 	case "", "conversation":
 	case "command":
 		if job.ID == "" || job.Every == 0 || !job.Side || job.To != "" || job.Profile != "" || job.CheckResult || job.Output != "none" {
-			return fmt.Errorf("execution: commandには、固定ID、every、conversation: side、output: noneを指定してください。to、profile、check_resultは使えません")
+			return fmt.Errorf("execution: commandには、固定ID、schedule: \"every 10 minutes\"のような間隔、conversation: side、output: noneを指定してください。to、profile、check_resultは使えません")
 		}
 		job.Command = true
 	case "builtin":
@@ -396,6 +343,64 @@ func parse(src string, job *Job) error {
 	return nil
 }
 
+// oldTimings are how the time was written before schedule. A definition
+// that still has them is read as the schedule they make, and is told to be
+// rewritten, so that a routine not yet rewritten keeps running.
+var oldTimings = []string{"every", "daily", "weekdays"}
+
+// oldSchedule is the schedule that every, daily and weekdays make.
+func oldSchedule(doc task.Doc) string {
+	days := strings.ToLower(strings.ReplaceAll(doc.Get("weekdays"), " ", ""))
+	if every := doc.Get("every"); every != "" {
+		if days != "" {
+			return "every " + every + " on " + days
+		}
+		return "every " + every
+	}
+	if days == "" {
+		days = "day"
+	}
+	return "every " + days + " " + strings.ReplaceAll(doc.Get("daily"), " ", "")
+}
+
+// parseTimings reads schedule.
+func parseTimings(doc task.Doc, job *Job) error {
+	// A job that runs once is not a schedule: it is a task that Lacia
+	// begins at a time (resume_on or review_at, with on_ready).
+	if doc.Get("at") != "" {
+		return fmt.Errorf("1回だけの仕事にはatを使えません。タスクに着手する日時を設定し、lacia task field <ID> on_ready startを実行してください")
+	}
+	v := doc.Get("schedule")
+	old := slices.DeleteFunc(slices.Clone(oldTimings), func(key string) bool { return doc.Get(key) == "" })
+	switch {
+	case len(old) > 0 && (v != "" || doc.Get("every") != "" && doc.Get("daily") != ""):
+		return fmt.Errorf("schedule、every、dailyのどれか1つを書いてください。every、daily、weekdaysは以前の書き方なので、scheduleの1行にまとめてください")
+	case len(old) > 0:
+		v = oldSchedule(doc)
+	case v == "":
+		return fmt.Errorf("実行する時刻を、scheduleに書いてください")
+	}
+	parsed, err := parseSchedule(v)
+	if err != nil {
+		return err
+	}
+	job.Schedule = parsed.canonical
+	if r := parsed.rules; len(r) == 1 && r[0].form == formInterval && !r[0].ranged && r[0].days == (days{}) {
+		job.Every = r[0].step
+	}
+	warnings := parsed.duplicates
+	switch {
+	case len(old) > 0:
+		job.Warning = fmt.Sprintf("%sは以前の書き方です。いまは読み替えて動かしていますが、schedule: \"%s\"の1行に書き直してください。", strings.Join(old, "、"), parsed.canonical)
+	case parsed.canonical != v:
+		warnings = append(warnings, fmt.Sprintf("scheduleは、正しい形では「%s」です。このままでも動きます。", parsed.canonical))
+		fallthrough
+	case len(warnings) > 0:
+		job.Warning = strings.Join(warnings, "") + "正しい形に書き直してください。"
+	}
+	return nil
+}
+
 // due returns the occurrence that should run at now, and whether there is
 // one. A job runs at most once per occurrence. Occurrences missed while the
 // server was not running, such as during sleep or a restart, are not
@@ -406,40 +411,23 @@ func parse(src string, job *Job) error {
 // start at once.
 func (j Job) due(now, since time.Time, grace time.Duration) (time.Time, bool) {
 	now = now.In(j.zone())
-	missed := func(at time.Time) bool { return !since.IsZero() && at.After(since) }
 	if !j.Enabled {
 		return time.Time{}, false
 	}
-	lookback := 1
-	if j.WeekdayMask != 0 {
-		lookback = 7
+	floor := now.Add(-48 * time.Hour)
+	if !since.IsZero() && since.Before(floor) {
+		floor = since.Add(-time.Nanosecond)
 	}
-	for offset := 0; offset >= -lookback; offset-- {
-		day := now.AddDate(0, 0, offset)
-		if !j.onDay(day) {
-			continue
-		}
-		date := day.Format(time.DateOnly)
-		var latest time.Time
-		if j.Every > 0 {
-			if offset != 0 {
-				return time.Time{}, false
-			}
-			midnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, j.zone())
-			return midnight.Add(now.Sub(midnight) / j.Every * j.Every), true
-		}
-		for _, clock := range strings.Split(j.Daily, ", ") {
-			slot := date + "T" + clock
-			at, err := time.ParseInLocation(slotLayout, slot, j.zone())
-			if err == nil && at.Format(slotLayout) == slot && !now.Before(at) && at.After(latest) {
-				latest = at
-			}
-		}
-		if !latest.IsZero() {
-			return latest, missed(latest) || offset == 0 && now.Sub(latest) <= grace
-		}
+	at := j.upTo(now, floor)
+	if at.IsZero() {
+		return at, false
 	}
-	return time.Time{}, false
+	missed := !since.IsZero() && at.After(since)
+	today := date(at) == date(now)
+	if j.interval(at) {
+		return at, missed || today
+	}
+	return at, missed || today && now.Sub(at) <= grace
 }
 
 const slotLayout = "2006-01-02T15:04"
@@ -451,35 +439,7 @@ func (j Job) skipped(at time.Time, last string) int {
 	if err != nil || !at.After(prev) {
 		return 0
 	}
-	n := 0
-	switch {
-	case j.Every > 0:
-		if j.WeekdayMask == 0 {
-			n = int(at.Sub(prev)/j.Every) - 1
-		} else {
-			for slot := prev.Add(j.Every); slot.Before(at); slot = slot.Add(j.Every) {
-				if j.onDay(slot) {
-					n++
-				}
-			}
-		}
-	case j.Daily != "":
-
-		clocks := strings.Split(j.Daily, ", ")
-		for date := time.Date(prev.Year(), prev.Month(), prev.Day(), 12, 0, 0, 0, j.zone()); date.Format(time.DateOnly) <= at.Format(time.DateOnly); date = date.AddDate(0, 0, 1) {
-			if !j.onDay(date) {
-				continue
-			}
-			for _, clock := range clocks {
-				slot := date.Format(time.DateOnly) + "T" + clock
-				occurrence, err := time.ParseInLocation(slotLayout, slot, j.zone())
-				if err == nil && occurrence.Format(slotLayout) == slot && occurrence.After(prev) && occurrence.Before(at) {
-					n++
-				}
-			}
-		}
-	}
-	return max(n, 0)
+	return len(j.between(prev, at))
 }
 
 // lateNote tells a job that runs well after its time what happened, so that
@@ -489,11 +449,12 @@ func (j Job) lateNote(at, now time.Time, last string) string {
 	late := now.Sub(at)
 	skipped := j.skipped(at, last)
 	// An interval job is always a little into its slot; that is not late.
-	if (j.Every > 0 || late < 30*time.Minute) && skipped <= 0 {
+	interval := j.interval(at)
+	if (interval || late < 30*time.Minute) && skipped <= 0 {
 		return ""
 	}
 	note := "\n\n## 遅れて実行しています\n\n"
-	if late >= 30*time.Minute && j.Every == 0 {
+	if late >= 30*time.Minute && !interval {
 		note += fmt.Sprintf("この回の予定は%sでした。いまは%sです。", at.Format("1月2日15:04"), now.In(j.zone()).Format("1月2日15:04"))
 	}
 	if skipped > 0 {

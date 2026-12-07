@@ -31,6 +31,7 @@ type ProfileEntry struct {
 	Billing    string `json:"billing,omitempty"`
 	Model      string `json:"model,omitempty"`
 	Effort     string `json:"effort,omitempty"`
+	Fast       bool   `json:"fast,omitempty"`
 	Unattended bool   `json:"unattended,omitempty"`
 	// Account is "work" or "personal": what a question to the profile may
 	// carry, and how much of an answer comes back.

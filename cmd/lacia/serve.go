@@ -16,9 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/imos/lacia-system/internal/calendar"
 	"github.com/imos/lacia-system/internal/effect/disk"
-	"github.com/imos/lacia-system/internal/effect/program"
 	"github.com/imos/lacia-system/internal/home"
 	"github.com/imos/lacia-system/internal/request"
 	"github.com/imos/lacia-system/internal/self"
@@ -48,7 +46,7 @@ func beginServe(args []string) (c *serveConfig, done func(), err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if tools, err := disk.OpenTools(home.Dir(os.Getenv)); err == nil {
+	if tools, err := disk.OpenTools(home.Runtime(os.Getenv, c.root)); err == nil {
 		if err := rotateServeLog(tools, maxServeLog, os.Stdout, os.Stderr); err != nil {
 			slog.Warn("log: could not set the log aside", "error", err)
 		}
@@ -64,9 +62,6 @@ func runServe(args []string) error {
 		return err
 	}
 	defer done()
-	if c.stale {
-		slog.Warn("config: read from the old place", "detail", oldPlacesText(home.Moves(os.Getenv)), "file", *c.str("config"))
-	}
 	s, err := openServe(c)
 	if err != nil {
 		return err
@@ -135,10 +130,10 @@ func runServe(args []string) error {
 			go s.tickSelf(keeper)
 		}
 	}
-	s.followCalendarSnapshot()
 	s.startTools()
 	s.server.Machine = machineWatch(c)
 	s.startGitSync()
+	s.startMirrors()
 	go s.followRecords()
 	return s.serve(handler)
 }
@@ -278,34 +273,6 @@ func version() string {
 		rev = rev[:12]
 	}
 	return rev + dirty
-}
-
-// guardCalendar keeps the last saved events of a calendar when a new
-// snapshot lost most of them. See calendar.Guard.
-func guardCalendar(records *disk.Dir, path string) {
-	rel, err := filepath.Rel(records.Path(), path)
-	if path == "" || err != nil || !filepath.IsLocal(rel) {
-		return
-	}
-	current, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	previous, err := program.Git().Output(context.Background(), records.Path(), "show", "HEAD:"+filepath.ToSlash(rel))
-	if err != nil {
-		return
-	}
-	fixed, changed, err := calendar.Guard(previous, current)
-	if err != nil {
-		slog.Warn("calendar guard", "detail", "保存してあった予定と新しい一覧を比べられませんでした。", "error", err)
-		return
-	}
-	if changed {
-		slog.Warn("calendar guard kept the previous events", "detail", "今回の一覧に以前の予定を残して保存します。")
-		if err := records.WriteFileNoSync(rel, fixed, 0o644); err != nil {
-			slog.Error("calendar guard", "detail", "以前の予定を残した一覧を保存できませんでした。", "error", err)
-		}
-	}
 }
 
 // routeRunner keeps the queue's main and side ordering but chooses the

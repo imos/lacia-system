@@ -19,24 +19,6 @@ func at(s string) time.Time {
 	return t
 }
 
-func TestWhenPreservesSeconds(t *testing.T) {
-	for _, c := range []struct{ interval, want string }{
-		{"every: 90s", "90秒ごと"},
-		{"every: 84.375s", "84.375秒ごと"},
-		// Weekdays are named, so that a weekly routine does not read as daily.
-		{"daily: \"08:00\"\nweekdays: Sat", "毎週土曜日08:00"},
-		{"every: 30m\nweekdays: Wed, Mon", "毎週月、水曜日30分ごと"},
-	} {
-		var j Job
-		if err := parse("---\n"+c.interval+"\n---\n\n確認します。\n", &j); err != nil {
-			t.Fatal(err)
-		}
-		if got := j.When(); got != c.want {
-			t.Errorf("When() for %s = %q, want %q", c.interval, got, c.want)
-		}
-	}
-}
-
 func TestTick(t *testing.T) {
 	root := newRecords(t)
 	// The routines keep the names of the schedules they replaced, which the
@@ -44,11 +26,11 @@ func TestTick(t *testing.T) {
 	write := func(id, name, content string) {
 		putDefinition(t, root, "areas/work/routines/"+id+"/routine.md", "---\nid: "+id+"\nlegacy_name: "+name+"\n"+strings.TrimPrefix(content, "---\n"))
 	}
-	write("S1001", "calendar", "---\ntitle: 予定の取得\nevery: 30m\nconversation: side\n---\n\n予定を取得してください。\n")
-	write("S1002", "github", "---\ndaily: \"09:00\"\n---\n\nGitHubを確認してください。\n")
+	write("S1001", "calendar", "---\ntitle: 予定の取得\nschedule: every 30 minutes\nconversation: side\n---\n\n予定を取得してください。\n")
+	write("S1002", "github", "---\nschedule: \"every day 09:00\"\n---\n\nGitHubを確認してください。\n")
 	write("S1003", "renewal", "---\nat: 2026-11-30 09:00\n---\n\n契約の更新を案内してください。\n")
-	write("S1004", "off", "---\nevery: 1h\nenabled: false\n---\n\n止めてある仕事。\n")
-	write("S1005", "broken", "---\nevery: 7m\n---\n\n割り切れない間隔。\n")
+	write("S1004", "off", "---\nschedule: every hour\nenabled: false\n---\n\n止めてある仕事。\n")
+	write("S1005", "broken", "---\nschedule: every 7 minutes synchronized\n---\n\n割り切れない間隔。\n")
 
 	jobs := Load(root)
 	if len(jobs) != 5 {
@@ -121,7 +103,7 @@ func TestTick(t *testing.T) {
 		t.Errorf("ran again: %s", s)
 	}
 	// A job newly written with a time long past does not start at once.
-	write("S1006", "evening", "---\ndaily: \"20:00\"\n---\n\n夜の確認。\n")
+	write("S1006", "evening", "---\nschedule: \"every day 20:00\"\n---\n\n夜の確認。\n")
 	if s := step("2026-11-17 07:02"); s != "" {
 		t.Errorf("a job written with a past time ran: %s", s)
 	}
@@ -196,7 +178,7 @@ func TestBundledRoutineKeepsPreviousOccurrenceName(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		data := "---\nid: " + id + "\ntitle: 点検\ndaily: 10:00\n" + extra + "---\n\n点検します。\n"
+		data := "---\nid: " + id + "\ntitle: 点検\nschedule: every day 10:00\n" + extra + "---\n\n点検します。\n"
 		if err := os.WriteFile(filepath.Join(dir, "routine.md"), []byte(data), 0o644); err != nil {
 			t.Fatal(err)
 		}

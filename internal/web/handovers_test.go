@@ -221,42 +221,6 @@ func TestHandoverDelayPreservesStatusAndIsRecordedOnce(t *testing.T) {
 	}
 }
 
-func TestHandoverExplicitOwnerActionCanMoveWaitingTaskToReview(t *testing.T) {
-	store, s, h, now := setupWaits(t)
-	waitWithoutCondition(t, store, "T1001")
-	const action = "Macで仕事用のアカウントにログインしてください。"
-	out := as(t, h, macCodex, "POST", "/api/handovers", `{"task":"T1001","then":"結果を集計します。","owner_action":"`+action+`"}`)
-	id := out["handover"].(map[string]any)["id"].(string)
-	*now = now.Add(handover.Grace)
-	s.TickWaits()
-	s.TickWaits()
-	got, _ := store.Get("T1001")
-	if got.Status != task.Review || got.ReadySince == "" {
-		t.Fatalf("status = %s, ready since = %q", got.Status, got.ReadySince)
-	}
-	page := httptest.NewRecorder()
-	h.ServeHTTP(page, httptest.NewRequest("GET", "/tasks/T1001", nil))
-	if !strings.Contains(page.Body.String(), "<strong>"+action+"</strong>") {
-		t.Fatal("task page lacks the requested action")
-	}
-	home := httptest.NewRecorder()
-	h.ServeHTTP(home, httptest.NewRequest("GET", "/", nil))
-	if !strings.Contains(home.Body.String(), action) {
-		t.Fatal("review list lacks the requested action")
-	}
-
-	*now = now.Add(handover.StartWithin)
-	s.TickWaits()
-	item, _ := s.Handovers.Get(id)
-	if item.State != handover.Skipped || item.Runnable() {
-		t.Fatalf("expired handover = %+v", item)
-	}
-	log := logOf(t, store, "T1001")
-	if strings.Count(log, action) != 1 || !strings.Contains(log, "24時間たったため") {
-		t.Fatalf("log = %s", log)
-	}
-}
-
 func TestExpiredHandoverWithoutOwnerActionStaysWaiting(t *testing.T) {
 	store, s, h, now := setupWaits(t)
 	waitWithoutCondition(t, store, "T1001")

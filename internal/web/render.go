@@ -27,8 +27,10 @@ var routineFile = regexp.MustCompile(`^(?:areas/[^/]+/)?routines/(S[0-9]+)(?:/(.
 var taskFile = regexp.MustCompile(`^(?:areas/)?[a-z]+/tasks/[0-9]{4}-[0-9]{2}/([A-Z][0-9]+)(?:-[a-z0-9-]+)?(?:/(.*))?$`)
 
 // renderMarkdown turns Markdown that lives in repoDir into HTML. Raw HTML
-// in the source is not passed through, and relative links are pointed at
-// the pages that show those files.
+// in the source is not passed through, relative links and images are
+// pointed at the pages that show those files, and task IDs in the text
+// become links to the tasks. Every page goes through here, so a link opens
+// on every page the same way it opens in Git (T1475).
 func renderMarkdown(src, repoDir string) template.HTML {
 	return renderMarkdownLinks(src, func(dest string) string { return pageURL(repoDir, dest) })
 }
@@ -36,6 +38,7 @@ func renderMarkdown(src, repoDir string) template.HTML {
 func renderMarkdownLinks(src string, linkURL func(string) string, options ...parser.ParseOption) template.HTML {
 	source := []byte(src)
 	doc := markdown.Parser().Parse(text.NewReader(source), options...)
+	var texts []*ast.Text
 	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -43,16 +46,56 @@ func renderMarkdownLinks(src string, linkURL func(string) string, options ...par
 		switch n := n.(type) {
 		case *ast.Link:
 			n.Destination = []byte(linkURL(string(n.Destination)))
+			return ast.WalkSkipChildren, nil
 		case *ast.Image:
 			n.Destination = []byte(linkURL(string(n.Destination)))
+			return ast.WalkSkipChildren, nil
+		case *ast.AutoLink, *ast.CodeSpan, *ast.CodeBlock, *ast.FencedCodeBlock, *ast.HTMLBlock, *ast.RawHTML:
+			return ast.WalkSkipChildren, nil
+		case *ast.Text:
+			texts = append(texts, n)
 		}
 		return ast.WalkContinue, nil
 	})
+	for _, t := range texts {
+		linkTaskIDs(t, source)
+	}
 	var out bytes.Buffer
 	if err := markdown.Renderer().Render(&out, source, doc); err != nil {
 		return template.HTML("<pre>" + template.HTMLEscapeString(src) + "</pre>")
 	}
 	return template.HTML(out.String())
+}
+
+// taskID is a task named in running text, such as T1475 or X102.
+var taskID = regexp.MustCompile(`\b[TX][0-9]{3,5}\b`)
+
+// linkTaskIDs splits a run of text around the task IDs in it and links each
+// ID to its task.
+func linkTaskIDs(t *ast.Text, source []byte) {
+	seg := t.Segment
+	value := seg.Value(source)
+	found := taskID.FindAllIndex(value, -1)
+	if len(found) == 0 {
+		return
+	}
+	parent, at := t.Parent(), seg.Start
+	if parent == nil {
+		return
+	}
+	insert := func(n ast.Node) { parent.InsertBefore(parent, t, n) }
+	for _, m := range found {
+		if m[0] > at-seg.Start {
+			insert(ast.NewTextSegment(text.NewSegment(at, seg.Start+m[0])))
+		}
+		link := ast.NewLink()
+		link.Destination = []byte("/tasks/" + string(value[m[0]:m[1]]))
+		link.AppendChild(link, ast.NewTextSegment(text.NewSegment(seg.Start+m[0], seg.Start+m[1])))
+		insert(link)
+		at = seg.Start + m[1]
+	}
+	// The rest keeps the line break that ended the original run.
+	t.Segment = text.NewSegment(at, seg.Stop)
 }
 
 // designHeadingIDs keeps Japanese headings and the fragments already used
@@ -105,6 +148,12 @@ func pageURL(repoDir, dest string) string {
 }
 
 func repoURL(repoPath string) string {
+	if repoPath == memoryDir+"/self.md" {
+		return "/self"
+	}
+	if rest, ok := strings.CutPrefix(repoPath, memoryDir+"/"); ok && memoryPage.MatchString(rest) {
+		return "/self/memory/" + rest
+	}
 	if m := routineFile.FindStringSubmatch(repoPath); m != nil {
 		switch m[2] {
 		case "", "routine.md", "routine.local.md":

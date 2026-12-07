@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -24,6 +25,11 @@ func (c *taskCommand) showTask() error {
 	if err != nil {
 		return err
 	}
+	return c.outputDetail(detail)
+}
+
+// outputDetail shows a task read here or from the server alike.
+func (c *taskCommand) outputDetail(detail task.Detail) error {
 	if *c.asJSON {
 		return json.NewEncoder(os.Stdout).Encode(detail)
 	}
@@ -138,14 +144,17 @@ func (c *taskCommand) lint() error {
 			}
 		}
 	}
+	// A task that cannot be found is reported after the others are checked.
+	var missing []error
 	for _, ref := range c.positional {
 		t, err := c.store.Get(ref)
 		if err != nil {
-			return err
+			missing = append(missing, err)
+			continue
 		}
 		targets = append(targets, t)
 	}
-	waitingWarnings, waitingErr := lintWaitingConditions(c.api, *c.state, targets)
+	waitingWarnings, waitingErr := lintWaitingConditions(c.api, targets)
 	count := 0
 	if waitingErr != nil {
 		fmt.Println("再開条件の登録状況を確かめられませんでした。", waitingErr)
@@ -165,7 +174,8 @@ func (c *taskCommand) lint() error {
 			fmt.Printf("%s: %s\n", t.ID, w)
 			count++
 		}
-		for _, w := range append(task.Check(t, c.store.Files(t)), task.Lint(t.Body)...) {
+		warnings := append(task.Check(t, c.store.Files(t)), task.Lint(t.Body)...)
+		for _, w := range append(warnings, c.store.FileWarnings(t)...) {
 			fmt.Printf("%s: %s\n", t.ID, w)
 			count++
 		}
@@ -195,10 +205,10 @@ func (c *taskCommand) lint() error {
 			}
 		}
 	}
-	if count == 0 {
+	if count == 0 && len(missing) == 0 {
 		fmt.Println("気になる箇所はありませんでした。")
 	}
-	return nil
+	return errors.Join(missing...)
 }
 
 func (c *taskCommand) printPath() error {

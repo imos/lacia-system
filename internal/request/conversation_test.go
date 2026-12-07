@@ -162,16 +162,6 @@ func TestChatNeedsNoDelivery(t *testing.T) {
 	}
 }
 
-func TestChatTaskRequestResumes(t *testing.T) {
-	q := chatQueue(t)
-	old, _, _ := q.Add(Request{Source: "Web", TaskID: "T1001", ReplyTo: Chat, Text: "続けてください。"})
-	turn(t, q, "", ErrUncertain)
-	next, created, err := q.Resume(old.ID, "", "Web", "")
-	if err != nil || !created || next.ReplyTo != Chat {
-		t.Errorf("resume = %+v %v %v", next, created, err)
-	}
-}
-
 // A request whose conversation decides whether to post reaches the channel
 // only below the mark, and reaches it with nothing when the mark is missing.
 func TestChosenReplyPostsOnlyBelowTheMark(t *testing.T) {

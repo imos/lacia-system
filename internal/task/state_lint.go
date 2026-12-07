@@ -23,6 +23,9 @@ func StateWarnings(t Task, tasks map[string]Task, context StateContext) []Warnin
 	if t.Status.AwaitsUser() && t.ResumeOn != "" && t.Snoozed(context.Now) {
 		out = append(out, Warning{Message: fmt.Sprintf("%sですが、resume_onは先の日時（%s）です。いま確認していただくのか、その日時まで待つのかを確かめてください。", t.Status.Label(), t.ResumeOn)})
 	}
+	if when, err := ParseWhenIn(t.ReviewAt, t.location()); t.Status.AwaitsUser() && t.ReviewAt != "" && err == nil && when.After(context.Now) {
+		out = append(out, Warning{Message: fmt.Sprintf("%sで、もう「要対応」に並んでいますが、review_atが先の日時（%s）のまま残っています。いま見ていただくならlacia task field %s review_atで外し、その日時まで待つならlacia task set %s waitingで外部待ちにしてください。", t.Status.Label(), t.ReviewAt, t.ID, t.ID)})
+	}
 	if t.AfterRun != "" {
 		if _, ok := runRegisteredAt(t.AfterRunSince); !ok {
 			out = append(out, Warning{Message: fmt.Sprintf("定期タスク%sを待ちますが、待機の登録時刻がありません。lacia task field %s after_run %sで待機を登録し直してください。", t.AfterRun, t.ID, t.AfterRun)})

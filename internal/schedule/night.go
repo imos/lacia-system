@@ -34,7 +34,8 @@ func NightDefinition(root string, loc *time.Location, options NightOptions) Defi
 		tidy = *options.TidyTemplate
 	}
 	d := Definition{
-		Job:          Job{ID: task.NightRoutineID, Name: task.NightRoutineID, Title: builtin.NightTitle, Area: task.SystemArea, Side: true, location: loc, Daily: options.At, Enabled: true},
+		Job:          Job{ID: task.NightRoutineID, Name: task.NightRoutineID, Title: builtin.NightTitle, Area: task.SystemArea, Side: true, location: loc, Enabled: true},
+		At:           options.At,
 		root:         root,
 		tidyTemplate: options.TidyTemplate,
 		Base: "## 夜の整理\n\n" + strings.TrimSpace(tidy) + "\n\n## 長い項目のまとめ直し\n\n" + strings.TrimSpace(builtin.NightShorten) +
@@ -48,11 +49,13 @@ func NightDefinition(root string, loc *time.Location, options NightOptions) Defi
 		d.Local, d.Path = filepath.ToSlash(local), local
 		d.Err = errorText(d.readNightLocal(root, local))
 	}
-	if d.Daily != "" && d.Daily != "off" && !clockPattern.MatchString(d.Daily) && d.Err == "" {
+	if d.At != "" && d.At != "off" && !clockPattern.MatchString(d.At) && d.Err == "" {
 		d.Err = "夜の処理の時刻はHH:MMで指定してください"
 	}
-	if d.Daily == "" || d.Daily == "off" {
-		d.Enabled, d.Daily = false, ""
+	if d.At == "" || d.At == "off" {
+		d.Enabled, d.At = false, ""
+	} else {
+		d.Schedule = "every day " + d.At
 	}
 	if options.OffReason != "" || d.Err != "" {
 		d.Enabled = false
@@ -108,7 +111,7 @@ func (d *Definition) readNightLocal(root, local string) error {
 			if !clockPattern.MatchString(field.Value) {
 				return fmt.Errorf("%sのdailyには1つの時刻をHH:MMで書いてください", local)
 			}
-			d.Daily = field.Value
+			d.At = field.Value
 		case "enabled":
 			if field.Value != "true" && field.Value != "false" {
 				return fmt.Errorf("%sのenabledはtrueかfalseにしてください", local)

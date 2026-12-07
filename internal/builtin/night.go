@@ -11,5 +11,3 @@ var NightRewrite = builtinFiles.NightRewrite
 var NightShorten = builtinFiles.NightShorten
 
 var NightFewer = builtinFiles.NightFewer
-
-var NightRecount = builtinFiles.NightRecount

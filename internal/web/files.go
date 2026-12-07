@@ -4,14 +4,22 @@ import (
 	"html/template"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/imos/lacia-system/internal/mdlink"
 	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
 )
+
+// taskArtifact sends /tasks/<ID>/artifacts/..., written by hand without the
+// files/ part, to the page that shows the file (T1475).
+func (s *Server) taskArtifact(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/tasks/"+url.PathEscape(r.PathValue("id"))+"/files/artifacts/"+escapePath(r.PathValue("path")), http.StatusFound)
+}
 
 func (s *Server) taskFile(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Store.Get(r.PathValue("id"))
@@ -154,7 +162,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, repoPath stri
 					body = doc.Body
 				}
 			}
-			data.Body = renderMarkdown(body, path.Dir(clean))
+			data.Body = renderMarkdown(body, mdlink.LinksFrom(clean, body))
 		} else {
 			data.Plain = string(content)
 		}
@@ -185,10 +193,6 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, repoPath stri
 
 func isScheduleDefinition(repoPath string) bool {
 	dir, file := path.Split(repoPath)
-	if dir == "schedules/" {
-		name, ok := strings.CutSuffix(file, ".md")
-		return ok && schedule.ValidLegacyName(name)
-	}
 	root, name := path.Split(strings.TrimSuffix(dir, "/"))
 	if root == "routines/" {
 		return file == "routine.md" && task.ValidRoutineID(name)

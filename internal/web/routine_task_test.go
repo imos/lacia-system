@@ -23,7 +23,7 @@ func setupAreaRoutine(t *testing.T) (*Server, http.Handler) {
 	if err := os.MkdirAll(filepath.Join(root, ".lacia"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".lacia", "config.json"), []byte(`{"format":2,"areas":["work"]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".lacia", "config.json"), []byte(`{"format":2,"areas":["work","personal"],"area_labels":{"work":"仕事","personal":"個人"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for id, title := range map[string]string{"S1011": "クラスタ操作コマンドの認証を確かめる", "S1012": "共有の予定を確かめる"} {
@@ -31,7 +31,7 @@ func setupAreaRoutine(t *testing.T) (*Server, http.Handler) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		def := "---\nid: " + id + "\ntitle: " + title + "\ndaily: \"09:00\"\n---\n\n## めざすこと\n\n" + title + "ための定期タスクです。\n\n## すること\n\n手順に従います。\n"
+		def := "---\nid: " + id + "\ntitle: " + title + "\nschedule: \"every day 09:00\"\n---\n\n## めざすこと\n\n" + title + "ための定期タスクです。\n\n## すること\n\n手順に従います。\n"
 		if err := os.WriteFile(filepath.Join(dir, "routine.md"), []byte(def), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -59,11 +59,11 @@ func TestRoutinePageShowsWhereTheDefinitionComesFrom(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, task.RoutineLocalFile), []byte("---\nid: S0002\ndaily: 11:30\n---\n\n足した本文です。\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, task.RoutineLocalFile), []byte("---\nid: S0002\nschedule: every day 11:30\n---\n\n足した本文です。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, body, _ := get(t, h, "/routines/S0002")
-	for _, want := range []string{"本体（コミットabc）に、areas/system/routines/S0002/routine.local.mdを重ねています", "<td><code>daily</code></td><td>11:30</td><td>記録</td>", "<td><code>conversation</code></td><td>side</td><td>本体</td>", "この記録で足すこと", "足した本文です。"} {
+	for _, want := range []string{"本体（コミットabc）に、areas/system/routines/S0002/routine.local.mdを重ねています", "<td><code>schedule</code></td><td>every day 11:30</td><td>記録</td>", "<td><code>conversation</code></td><td>side</td><td>本体</td>", "この記録で足すこと", "足した本文です。"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -304,7 +304,7 @@ func TestRoutineTaskInReviewSharesTheRoutinesRowInTheActionList(t *testing.T) {
 	}
 }
 
-func TestHomeReviewMixesTasksAndRoutinesByAge(t *testing.T) {
+func TestHomeReviewMixesTasksAndRoutinesWithinEachArea(t *testing.T) {
 	s, h := setupAreaRoutine(t)
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, task.JST)
 	s.Now = func() time.Time { return now }
@@ -320,41 +320,54 @@ func TestHomeReviewMixesTasksAndRoutinesByAge(t *testing.T) {
 			}
 		}
 	}
-	var taskLinks []string
-	for _, at := range []time.Time{now.Add(-5 * time.Hour), now.Add(-time.Hour), now.Add(-2 * time.Hour), now.Add(-150 * time.Minute), {}} {
-		item, err := s.Store.Create(task.NewTask{Area: "work", Title: "通常タスク", Status: task.Review})
+	createTask := func(area string, at time.Time) string {
+		t.Helper()
+		item, err := s.Store.Create(task.NewTask{Area: area, Title: "通常タスク", Status: task.Review})
 		if err != nil {
 			t.Fatal(err)
 		}
 		setReviewTime(item, at)
-		taskLinks = append(taskLinks, `class="id" href="/tasks/`+item.ID+`"`)
+		return `class="id" href="/tasks/` + item.ID + `"`
 	}
-	dir := filepath.Join(s.Store.Root(), "areas", "system", "routines", "S0002")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, task.RoutineLocalFile), []byte("---\nid: S0002\ndaily: 11:30\n---\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"S0002", "S1011"} {
-		if _, err := s.Store.WriteDoc(id, task.TaskFile, routineTaskBody, "test"); err != nil {
+	workOld := createTask("work", now.Add(-5*time.Hour))
+	workNew := createTask("work", now.Add(-time.Hour))
+	workTie := createTask("work", now.Add(-2*time.Hour))
+	workBetween := createTask("work", now.Add(-150*time.Minute))
+	workUndated := createTask("work", time.Time{})
+	personalOld := createTask("personal", now.Add(-8*time.Hour))
+	personalNew := createTask("personal", now.Add(-30*time.Minute))
+	for _, def := range []struct{ area, id, filename string }{
+		{"system", "S0002", task.RoutineLocalFile},
+		{"personal", "S1013", "routine.md"},
+	} {
+		dir := filepath.Join(s.Store.Root(), "areas", def.area, "routines", def.id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		item, _, err := s.Store.SetStatus(id, task.Review, "test", "")
+		body := "---\nid: " + def.id + "\ntitle: 定期タスク\nschedule: every day 11:30\n---\n"
+		if err := os.WriteFile(filepath.Join(dir, def.filename), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, review := range []struct {
+		id  string
+		age time.Duration
+	}{{"S0002", 5 * time.Minute}, {"S1011", 2 * time.Hour}, {"S1013", time.Hour}} {
+		if _, err := s.Store.WriteDoc(review.id, task.TaskFile, routineTaskBody, "test"); err != nil {
+			t.Fatal(err)
+		}
+		item, _, err := s.Store.SetStatus(review.id, task.Review, "test", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		at := time.Time{}
-		if id == "S0002" {
-			at = now.Add(-2 * time.Hour)
-		}
-		setReviewTime(item, at)
+		setReviewTime(item, now.Add(-review.age))
 	}
 
 	s.Routines.Now = func() time.Time { return now.Add(-3 * time.Hour) }
-	acceptRoutine(t, s, "S0002", "受付")
-	const system = `class="id" href="/routines/S0002"`
-	const work = `class="id" href="/routines/S1011"`
+	acceptRoutine(t, s, "S1011", "受付")
+	const systemRoutine = `class="id" href="/routines/S0002"`
+	const workRoutine = `class="id" href="/routines/S1011"`
+	const personalRoutine = `class="id" href="/routines/S1013"`
 	for _, actions := range []bool{false, true} {
 		s.RoutineActions = actions
 		code, body, _ := get(t, h, "/")
@@ -363,20 +376,23 @@ func TestHomeReviewMixesTasksAndRoutinesByAge(t *testing.T) {
 		if code != http.StatusOK || !ok {
 			t.Fatalf("review page (%d): %s", code, body)
 		}
-		first, second := taskLinks[3], system
+		first, second := workBetween, workRoutine
 		if actions {
-			first, second = system, taskLinks[3]
+			first, second = workRoutine, workBetween
 		}
-		order := sectionOrder(t, review, taskLinks[1], taskLinks[2], first, second, taskLinks[0], taskLinks[4], work)
+		order := sectionOrder(t, review,
+			"<h3>仕事</h3>", workNew, workTie, first, second, workOld, workUndated,
+			"<h3>個人</h3>", personalNew, personalRoutine, personalOld,
+			"<h3>システム</h3>", systemRoutine)
 		if !ascending(order) {
 			t.Fatalf("review order (routine actions %v) = %v", actions, order)
 		}
-		for _, want := range []string{`<span class="count">7</span>`, `<span class="tag">システム</span>`, `<a href="/routines/S0002#task">タスクを開く</a>`} {
+		for _, want := range []string{`<span class="count">10</span>`, `<a href="/routines/S1011#task">タスクを開く</a>`} {
 			if !strings.Contains(review, want) {
 				t.Errorf("review lacks %q", want)
 			}
 		}
-		if got := strings.Contains(review, `href="/routines/S0002/receipts/1"`); got == actions {
+		if got := strings.Contains(review, `href="/routines/S1011/receipts/1"`); got == actions {
 			t.Errorf("receipt link present = %v with routine actions %v", got, actions)
 		}
 	}

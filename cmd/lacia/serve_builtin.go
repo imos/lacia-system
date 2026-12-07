@@ -74,8 +74,7 @@ func (s *serveRun) tellRoutineChanges(now time.Time) error {
 			return err
 		}
 	}
-	data, _ := json.MarshalIndent(state, "", "  ")
-	if err := s.state.WriteFile(routineChangesFile, append(data, '\n'), 0o600); err != nil {
+	if err := s.state.WriteJSON(routineChangesFile, state); err != nil {
 		return err
 	}
 	for _, id := range changed {

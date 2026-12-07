@@ -30,7 +30,7 @@ func newRoutineActionRuntime(t *testing.T, keepsTasks bool) routineActionRuntime
 		t.Fatal(err)
 	}
 	for _, id := range []string{"S1013", "S1014"} {
-		text := "---\nid: " + id + "\ntitle: 定期タスクです\nevery: 30m\n---\n\n内容です。\n"
+		text := "---\nid: " + id + "\ntitle: 定期タスクです\nschedule: every 30 minutes\n---\n\n内容です。\n"
 		if err := os.WriteFile(filepath.Join(root, "areas/work/routines", id, "routine.md"), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestRoutineActionInstructionNamesTheRoutineTask(t *testing.T) {
 func TestRoutineActionMattersCollectInAnotherRoutine(t *testing.T) {
 	a := newRoutineActionRuntime(t, true)
 	root := a.tasks.Root()
-	definition := "---\nid: S1013\ntitle: 夕方の確認です\ndaily: \"17:00\"\nmatters_task: S1014\n---\n\n内容です。\n"
+	definition := "---\nid: S1013\ntitle: 夕方の確認です\nschedule: \"every day 17:00\"\nmatters_task: S1014\n---\n\n内容です。\n"
 	if err := os.WriteFile(filepath.Join(root, "areas/work/routines/S1013/routine.md"), []byte(definition), 0o644); err != nil {
 		t.Fatal(err)
 	}

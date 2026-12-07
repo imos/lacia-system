@@ -47,8 +47,6 @@ type Watcher struct {
 	// Logins lists usable accounts, in the order they can start a
 	// continuation. For Claude Code, only the default account is listed.
 	Logins map[agentcli.Kind][]agentcli.Login
-	// LoginRevision changes when the registered configuration file changes.
-	LoginRevision string
 	// Alive reports whether a process exists. Replaced in tests.
 	Alive func(pid int) bool
 	// ClaudeDir is the fallback for older callers without a Claude home.
@@ -182,7 +180,7 @@ func (w *Watcher) Tick(ctx context.Context) {
 		w.retryDeliveryReports(ctx, handovers)
 		for _, item := range handovers {
 			if _, found := w.handoverKind(item); found {
-				busy = busy || item.Runnable() && item.Resume == nil
+				busy = busy || item.Runnable()
 				w.start(ctx, item)
 			}
 		}
@@ -477,7 +475,7 @@ func (w *Watcher) resolve(name string) string {
 
 // runContinuation runs the conversation to its end and returns the exit
 // code and the last part of what it printed.
-func (w *Watcher) runContinuation(ctx context.Context, item handover.Handover, kind string, command []string, started func(int)) (int, string) {
+func (w *Watcher) runContinuation(ctx context.Context, item handover.Handover, kind string, command []string, started func()) (int, string) {
 	args := make([]string, len(command))
 	for i, a := range command {
 		args[i] = strings.ReplaceAll(a, "{dir}", w.Dir)
@@ -490,7 +488,7 @@ func (w *Watcher) runContinuation(ctx context.Context, item handover.Handover, k
 	cmd := start(name).Command(run, args[1:]...)
 	cmd.Dir = w.Dir
 	env := agentcli.WithoutSession(os.Environ())
-	cmd.Env = append(env, "PATH="+path, "LACIA_PROFILE="+w.place(), "LACIA_TASKS="+w.Dir, "LACIA_HANDOVER="+item.ID, "LACIA_HANDOVER_ATTEMPT="+item.Attempt, "LACIA_WAIT="+item.WaitID)
+	cmd.Env = append(env, "PATH="+path, "LACIA_PROFILE="+w.place(), "LACIA_TASKS="+w.Dir, "LACIA_HANDOVER="+item.ID, "LACIA_WAIT="+item.WaitID)
 	if w.Base != nil {
 		cmd.Env = append(cmd.Env, "LACIA_API="+w.Base())
 	}
@@ -508,7 +506,7 @@ func (w *Watcher) runContinuation(ctx context.Context, item handover.Handover, k
 	err := cmd.Start()
 	if err == nil {
 		slog.Info("wait: continuation started", "id", item.ID, "task", item.TaskID, "command", name)
-		started(cmd.Process.Pid)
+		started()
 		err = cmd.Wait()
 	}
 	code, exited := program.ExitCode(err)

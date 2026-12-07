@@ -19,7 +19,7 @@ import (
 func TestTaskMattersClosesReceipts(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, ".lacia", "config.json"), `{"format":2,"areas":["work"]}`)
-	writeFile(t, filepath.Join(root, "areas", "work", "routines", "S1001", "routine.md"), "---\nid: S1001\ntitle: 更新の確認\ndaily: \"17:00\"\n---\n\n確かめます。\n")
+	writeFile(t, filepath.Join(root, "areas", "work", "routines", "S1001", "routine.md"), "---\nid: S1001\ntitle: 更新の確認\nschedule: \"every day 17:00\"\n---\n\n確かめます。\n")
 	store, err := task.Open(root)
 	if err != nil {
 		t.Fatal(err)

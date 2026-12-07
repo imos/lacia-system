@@ -49,10 +49,6 @@ func confirmMetered(p, other login.Profile) bool {
 // consultNote is given to the conversation that answers a question.
 const consultNote = `あなたはレイシアです。別の会話のレイシアから、次の質問への答えを頼まれました。答えるために、読むことだけをしてください。メッセージの送信や投稿、ファイルや記録の書き換え、プッシュはしません。答えは、質問に要る分だけを、短くまとめて返してください。`
 
-// consultPersonal is added when the profile is a personal one: what comes
-// back is copied into the records of work.
-const consultPersonal = `このプロファイルは個人用です。答えは、質問に要る最小限の要約にしてください。メールの本文、添付、認証のためのリンクやコードは写さずに、要点だけを返します。`
-
 // runConsult asks one question of the profile that can answer it: one
 // conversation, started for this question alone, that reads and answers.
 // The asking conversation decides what the question needs; lacia decides
@@ -165,7 +161,7 @@ func consultArgs(p login.Profile, c modelChoice, dir string) []string {
 	args := append(slices.Clone(p.Command[1:]), modelArgs(p.Kind, c)...)
 	if p.Kind == caller.Claude {
 		args = append(args, "-p", "--no-session-persistence", "--permission-mode", "dontAsk",
-			"--disallowedTools", "Bash,PowerShell,Edit,Write,NotebookEdit", "--append-system-prompt", consultInstructions(p))
+			"--disallowedTools", "Bash,PowerShell,Edit,Write,NotebookEdit", "--append-system-prompt", consultNote)
 		if len(p.ConsultTools) > 0 {
 			args = append(args, "--allowedTools", strings.Join(p.ConsultTools, ","))
 		}
@@ -181,14 +177,7 @@ func consultPrompt(p login.Profile, question string) string {
 	if p.Kind == caller.Claude {
 		return question
 	}
-	return consultInstructions(p) + "\n\n---\n\n" + question
-}
-
-func consultInstructions(p login.Profile) string {
-	if p.Account == "personal" {
-		return consultNote + "\n" + consultPersonal
-	}
-	return consultNote
+	return consultNote + "\n\n---\n\n" + question
 }
 
 // consultEnv leaves out what would let the answering conversation reach

@@ -88,7 +88,6 @@
 | `PATH`から探すもの | `git`と`go`。新しいバージョンを自分で入れている方がいるためです。`go`は、クローンから入れた端末の更新に使います。Linuxの`xdg-open`、`systemctl`、`systemd-inhibit`。デスクトップの環境やディストリビューションによって、置き場所が違うためです |
 | 入れる場所を、オーナーさんが選ぶもの。場所は、コマンドラインか、記録の外の設定から渡します | `kubectl`、Codex、Claude Code、決まった時刻の仕事の前に認証を確かめる、設定に書いたコマンド |
 | `lacia`自身 | 動いている実行ファイルか、デプロイで置き換えた実行ファイル |
-| 利用者のシェル | 環境変数`SHELL`のシェル。絶対パスでなければ`/bin/sh`です。`lacia shell`が使います |
 
 起動したプロセスを止める処理も、このパッケージに置きます。Unix系で、Codexのapp-serverのようにサーバーから切り離して動かすプロセスは、`program.StartDetached`で別のセッションとして起動し、`program.StopConversation`で、そのプロセスが起動したものごと止めます。
 
@@ -105,7 +104,7 @@
 
 どちらも、Goの`os.Root`で開きます。ファイルの名前は、開いたディレクトリーからの相対の名前で渡します。`..`や、外を指すシンボリックリンクをたどる名前は、`os.Root`が断ります。
 
-この2つの外に本体が書く場所は、すべて`internal/effect/disk/outside.go`に集めてあります。次の6つです。
+この2つの外に本体が書く場所は、すべて`internal/effect/disk/outside.go`に集めてあります。次のとおりです。
 
 - 常駐の定義の1ファイル（macOSは`~/Library/LaunchAgents/<名前>.plist`、Linuxは`~/.config/systemd/user/<名前>.service`。`XDG_CONFIG_HOME`があれば、その下です）。決まったパスに書きます。
 - `~/.local/bin/lacia`のリンク。決まったパスに書きます。消すときは、リンクのときだけ消します。ほかの方が置いた実行ファイルは消しません。
@@ -113,12 +112,16 @@
 - ログインの違うCodexとClaudeを呼び分ける仕組み（`internal/login`）が使う、オーナーさんが設定で決めたログインのホーム（`HOME`と`CODEX_HOME`）と作業役のディレクトリー。`disk.MakeLoginDir`で本人だけが入れるディレクトリー（`lacia <プロファイル名> login`が作る、ログインのプロファイルの`config_dir`も含みます）を、`disk.WriteLoginConfig`で新しい`config.toml`を、`disk.LinkLoginGit`で`~/git`のリンクを作ります。Webの「ログイン」のページでプロファイルを足したり外したりするときは、`disk.OpenLoginList`でログインの一覧（`logins.json`）の場所を開き、書き換える前の控えを同じ場所に置きます（[ログインの違うCodexとClaudeを呼び分ける](logins.md)）。
 - 通知アプリが`lacia agent`に`--state`で渡すディレクトリー（ふつうは`~/Library/Application Support/Lacia Notifications`）。`disk.OpenNotifierState`で開き、ログ、通知の状態、通知の一覧、待ちの続きの出力、この端末で受け取った予約の状態（`schedule-worker.json`とそのロック）を書きます。LinuxとWindowsでは、`lacia setup --notifier`が`~/.lacia/agent/state`を渡すので、`~/.lacia`の中になります。そこには、出した通知の記録（`delivery.json`）も書きます。
 - `lacia shims <DIR>`で、オーナーさんが指定したディレクトリー。`disk.OpenShimsDir`で開き、実行ファイルに入っているコマンドを書きます。
+- 本体のバージョンの置き場所（`~/.local/state/lacia`）。`disk.OpenVersions`で開き、各バージョンの実行ファイル、起動の印と回数、使うバージョンの名前を書きます。入口と`lacia setup`、`lacia version`が書きます。
+- `~/.local/bin`。`disk.OpenCommands`で開き、入口を置きます。Windowsでは、名前を変えて残した古い入口を消します。
+- 端末の設定のファイル（`lacia.conf`）があるディレクトリー（`~/.config/lacia`か`~/.lacia/config`）。`lacia here`と`lacia setup`が、`disk.OpenMachineSettings`で、ファイルの場所を開き（`lacia setup`は、新しい端末では`~/.config/lacia`を作ります）、端末の設定と、OAuthクライアント（`google-client.json`）を書きます（[レイシアの場所](install.md#レイシアの場所)）。
+- ホーム。`lacia layout migrate`が、`disk.OpenHome`で開き、ホームの中の相対の名前で、レイシアと道具のファイルの名前を付け替え、古い場所にリンクを残します。`lacia uninstall`は、ここから`~/.config/lacia`を消します（[置き場所を移す](install.md#置き場所を移す)）。
 
-`lacia uninstall`は、`~/.lacia`を丸ごと消します（`disk.RemoveTools`）。名前が`.lacia`か、`LACIA_HOME`で指定した場所でなければ、消しません。
+`lacia uninstall`は、`~/.lacia`があれば丸ごと消します（`disk.RemoveTools`）。名前が`.lacia`か、`LACIA_HOME`で指定した場所でなければ、消しません。
 
 起動したコマンドは、この外にも書きます。`lacia setup`では、`git`が、オーナーさんの選んだ場所へ記録をクローンし、通知アプリの`manage.py`が、アプリと、その常駐の定義と設定を置きます。`lacia update`では、`curl`が導入のスクリプトを`~/.lacia/tmp/`へ取得し、`go`がクローンでビルドした実行ファイルを、システムの一時ディレクトリーへ書きます（[導入と更新](install.md)）。LinuxとWindowsで通知を出すときに起動する`notify-send`とWindows PowerShellは、ファイルを書きません。Windowsでは、通知のためのショートカットもレジストリーも書かず、Windows PowerShellのアプリの識別子を借ります（[LinuxとWindowsの通知](notifications.md#osごとの出し方)）。毎日の更新の確認と`lacia update --check`は、リリースの一覧を`internal/effect/network`で読むだけで、ファイルは書きません（[更新のお知らせ](install.md#更新のお知らせ)）。
 
-ファイルの中身を丸ごと置き換えるときは、`WriteFile`を使います。一時ファイルに書いて、ディスクへの書き出しを済ませてから名前を付け替え、ディレクトリーも書き出します。読む側には、古い中身か新しい中身のどちらかが見え、途中まで書いたファイルは見えません。この処理は、このパッケージに1つだけ置きます。頻繁に書き、失っても困らないファイルには、ディスクへの書き出しを待たない`WriteFileNoSync`を使います。こちらは、クラッシュのあとに空のファイルが残ることがあります。ほかに、追記（`Append`、`OpenAppend`。ディスクへの書き出しまで待つときは`AppendSync`）、まだないファイルだけを作る書き込み（`CreateNew`。ディスクへの書き出しまで待つときは`CreateNewSync`）、ディレクトリーを作る、名前を変える、消す、があります。消すときは、ふだんはないものを消しても失敗にしませんが、消せたかどうかを知る必要がある処理には、ないことを失敗として返す`RemoveFile`があります。ロックのファイル（`OpenLock`）は、その場所にリンクがあると開きません。ファイルを作らずにディレクトリーそのものをロックするときは、`LockDir`を使います。定期タスクの結果を記録に書くときに、記録のディレクトリーをロックします。MacのディレクトリーをDocker Desktopへつないだ記録では、`flock`が同じプロセスの中でも働かないので、定期タスクの結果を書くサーバーは、記録ごとのミューテックスも取ります。組織パックの記録（`.lacia/organization-pack.json`）は、サーバーとコマンドの両方が書くので、ロックを記録の中ではなく、道具の置き場所の状態のディレクトリー（`$LACIA_HOME/state/locks/`）に置きます。ロックの名前は、記録の実際のパスから決めます。以前のバージョンが記録の`local/organization-pack.lock`を残している導入先では、更新の途中の古いコマンドとぶつからないよう、そのファイルのロックも、新しいロックのあとに取ります。Windowsはディレクトリーをロックできないので、ディレクトリーの実際のパスから名前を決めたミューテックスで代えます。プロセスが終わると、どちらのロックも外れます。書き込みのときは、足りない親のディレクトリーも作ります。会話が記録の中に外を指すリンクを置いても、その先を読まないように、記録の中のファイルを`Dir`の`ReadFile`や`Open`で読むこともできます。`Sub`は、中のディレクトリーを、外へ出られない別の`Dir`として開きます。Discordへ送るPDFは、記録の`local/`を`Sub`で開いて読みます。
+ファイルの中身を丸ごと置き換えるときは、`WriteFile`を使います。一時ファイルに書いて、ディスクへの書き出しを済ませてから名前を付け替え、ディレクトリーも書き出します。読む側には、古い中身か新しい中身のどちらかが見え、途中まで書いたファイルは見えません。この処理は、このパッケージに1つだけ置きます。頻繁に書き、失っても困らないファイルには、ディスクへの書き出しを待たない`WriteFileNoSync`を使います。こちらは、クラッシュのあとに空のファイルが残ることがあります。ほかに、追記（`Append`、`OpenAppend`。ディスクへの書き出しまで待つときは`AppendSync`）、まだないファイルだけを作る書き込み（`CreateNew`。ディスクへの書き出しまで待つときは`CreateNewSync`）、ディレクトリーを作る、名前を変える、消す、があります。消すときは、ふだんはないものを消しても失敗にしませんが、消せたかどうかを知る必要がある処理には、ないことを失敗として返す`RemoveFile`があります。ロックのファイル（`OpenLock`）は、その場所にリンクがあると開きません。ファイルを作らずにディレクトリーそのものをロックするときは、`LockDir`を使います。定期タスクの結果を記録に書くときに、記録のディレクトリーをロックします。MacのディレクトリーをDocker Desktopへつないだ記録では、`flock`が同じプロセスの中でも働かないので、定期タスクの結果を書くサーバーは、記録ごとのミューテックスも取ります。組織パックの記録（`.lacia/organization-pack.json`）は、サーバーとコマンドの両方が書くので、ロックを記録の中ではなく、状態のディレクトリー（レイシアの`local/runtime/state/locks/`、なければ`$LACIA_HOME/state/locks/`）に置きます。ロックの名前は、記録の実際のパスから決めます。以前のバージョンが記録の`local/organization-pack.lock`を残している導入先では、更新の途中の古いコマンドとぶつからないよう、そのファイルのロックも、新しいロックのあとに取ります。Windowsはディレクトリーをロックできないので、ディレクトリーの実際のパスから名前を決めたミューテックスで代えます。プロセスが終わると、どちらのロックも外れます。書き込みのときは、足りない親のディレクトリーも作ります。会話が記録の中に外を指すリンクを置いても、その先を読まないように、記録の中のファイルを`Dir`の`ReadFile`や`Open`で読むこともできます。`Sub`は、中のディレクトリーを、外へ出られない別の`Dir`として開きます。Discordへ送るPDFは、記録の`local/`を`Sub`で開いて読みます。
 
 秘密のファイルや状態のディレクトリーが本人だけのものかは、`disk.Private`で確かめます。予約の秘密のファイル（`internal/schedule`）、通知の状態のディレクトリー（`internal/notify`）、Discordで受け取った画像を置くディレクトリー（`internal/discord`）が使います。Unix系では、持ち主がサーバーを動かす利用者で、グループとほかの人に権限がないことを確かめます。Windowsでは、Goが権限の数字をどのファイルにも0666と返すので、持ち主が、いまの利用者か、その利用者のプロセスが作るファイルに付く持ち主（管理者として動かしたときのAdministratorsグループ）であることを確かめます。Windowsのアクセス制御リストに、ほかの人の読み取りを許す項目がないかは、まだ確かめていません。ログインのホームを確かめる`internal/login`は、テストで利用者の番号を差し替えるので、自分で確かめます。
 
@@ -130,15 +133,20 @@
 | --- | --- | --- | --- |
 | `lacia serve` | 記録 | 設定の`root` | `task.Open`（`internal/task/store.go`） |
 | `lacia serve` | 状態のディレクトリー | 設定の`state` | `cmd/lacia/serve_open.go`の`openServe` |
-| `lacia serve` | 道具の置き場所（ログを移すため） | `LACIA_HOME`、なければ`~/.lacia` | `cmd/lacia/serve.go` |
-| `lacia setup`、`lacia update`、`lacia config` | 道具の置き場所 | `LACIA_HOME`、なければ`~/.lacia` | `cmd/lacia/setup.go`、`setup_serve.go`、`setup_records.go`、`update.go`、`config_command.go` |
+| `lacia serve` | ログを置く場所（ログを移すため） | レイシアの`local/runtime`、なければ`LACIA_HOME`か`~/.lacia` | `cmd/lacia/serve.go` |
+| `lacia setup`、`lacia update`、`lacia config` | 道具の置き場所 | `LACIA_HOME`、なければ`~/.lacia`、それもなければ`~/.local/state/lacia` | `cmd/lacia/setup.go`、`setup_serve.go`、`setup_records.go`、`update.go`、`config_command.go` |
 | `lacia setup` | クローンした記録 | オーナーさんが選んだ場所 | `cmd/lacia/setup_records.go` |
-| `lacia init`、`lacia project`、`lacia task`などの記録を書くコマンド | 記録 | `--root`、なければいまのディレクトリーから探します | `cmd/lacia/init.go`、`cmd/lacia/project.go`、`task.Open` |
-| `lacia agent` | 通知アプリのディレクトリー。LinuxとWindowsでは`~/.lacia/agent/state` | `--state` | `disk.OpenNotifierState`（`cmd/lacia/agent.go`） |
+| `lacia project`、`lacia task`などの記録を書くコマンド | 記録 | `--root`、なければいまのディレクトリーから探します | `cmd/lacia/project.go`、`task.Open` |
+| `lacia agent` | 通知アプリのディレクトリー。LinuxとWindowsでは`~/.lacia/agent/state` | `tasks_repo`のレイシアの`local/runtime/agent`、なければ`--state` | `disk.OpenNotifierState`（`cmd/lacia/agent.go`） |
 | `lacia agent` | 記録の読み取り専用のコピー | 通知アプリの設定の`tasks_repo` | `internal/agent/mirror.go` |
+| `lacia agent`、`lacia serve` | 読むためだけのレイシア | 端末の設定の`mirror`のプロファイルの`root` | `internal/agent/mirror.go`（`internal/agent/keep.go`から） |
 | `lacia codex-probe` | 接続のファイルを置くディレクトリー | `--state` | `cmd/lacia/codex.go` |
+| `lacia here`、`lacia setup` | 端末の設定のファイルがあるディレクトリー | 読んでいる端末の設定の場所。新しい端末では`~/.config/lacia` | `disk.OpenMachineSettings`（`cmd/lacia/here.go`、`cmd/lacia/setup.go`） |
+| `lacia layout migrate`、`lacia uninstall` | ホーム | `HOME`（Windowsでは`USERPROFILE`） | `disk.OpenHome`（`cmd/lacia/layout.go`、`cmd/lacia/update.go`） |
 | `lacia shims` | コマンドを置くディレクトリー | 引数 | `disk.OpenShimsDir`（`cmd/lacia/shims.go`） |
-| `lacia task lint`などの`--state` | 状態のディレクトリー（`sessions.json`があるときだけ）と、その中にすでにある`requests/`、`waits/`、`handovers/` | `--state` | `cmd/lacia/state_lint.go` |
+| `lacia setup`、`lacia update`、`lacia version`、入口 | バージョンの置き場所 | `XDG_STATE_HOME`、なければ`~/.local/state`の下の`lacia` | `disk.OpenVersions`（`cmd/lacia/versions.go`、`cmd/lacia-launcher/main.go`、`internal/versions`） |
+| `lacia setup`、`lacia update`、`lacia version`、入口 | 入口を置く`~/.local/bin` | ホーム | `disk.OpenCommands`（`cmd/lacia/versions.go`、`cmd/lacia-launcher/main.go`） |
+| `lacia task lint`などの`--state` | 状態のディレクトリー（`sessions.json`があるときだけ） | `--state` | `cmd/lacia/state_lint.go` |
 
 `lacia serve`は、状態のディレクトリーの中を、使う処理ごとに`MakeSub`で開いて渡します。CodexとClaude Codeの会話（`codex/`、`codex-side/`、`claude/`）、「わたしのこと」と夜の処理（`self/`）、依頼（`requests/`、`told-peer/`）、待ちと申し送り（`waits/`、`handovers/`）、コマンドの置き場所（`bin/`）です。予定、Googleの許可の情報、Discordの状態と添付の記録、会話のコマンドの利用の記録（`sessions.json`）、予約の状態（`schedules.json`、`schedule-dispatch.json`、`schedule-runs.json`）、再起動の予約、定期タスクの移行の計画は、状態のディレクトリーの`Dir`と名前で書きます。日ごとのログ、サーバーの住所のメモ（`.git/lacia-server`）、「わたしのこと」の文書、タスクとプロジェクトの履歴（`log.jsonl`）、相手のプロファイルが伝言に添えたPDF（`local/peer/`）は、`task.Store`が開いた記録の`Dir`に書きます。
 

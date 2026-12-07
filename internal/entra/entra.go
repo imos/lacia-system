@@ -8,6 +8,7 @@ package entra
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -15,26 +16,36 @@ import (
 )
 
 // LoginHost is the only origin the password is typed into.
-const LoginHost = "https://login.microsoftonline.com/"
+const loginOrigin = "https://login.microsoftonline.com"
+const LoginHost = loginOrigin + "/"
 
 // DefaultStart is opened when the settings name no page of their own.
-const DefaultStart = "https://myapps.microsoft.com/"
+const appsOrigin = "https://myapps.microsoft.com"
+const DefaultStart = appsOrigin + "/"
+
+const alternateAppsOrigin = "https://myapplications.microsoft.com"
+const federatedLoginOrigin = "https://login.microsoft.com"
+
+func isAppsOrigin(origin string) bool {
+	return origin == appsOrigin || origin == alternateAppsOrigin
+}
 
 // Page is a tab of the browser.
 type Page interface {
 	Eval(ctx context.Context, script string, out any) error
-	Type(ctx context.Context, text string) error
+	Fill(ctx context.Context, selector, text string) (bool, error)
 }
 
 // Status is what the web page shows of a sign-in.
 type Status struct {
-	Running  bool
-	Message  string
-	Number   string // the number to choose in the Authenticator app
-	NeedCode bool   // a one-time code is asked for
-	Done     bool
-	Failed   bool
-	Handoff  bool // the owner is to go on in the screen of the browser
+	AttemptID string
+	Running   bool
+	Message   string
+	Number    string // the number to choose in the Authenticator app
+	NeedCode  bool   // a one-time code is asked for
+	Done      bool
+	Failed    bool
+	Handoff   bool // the owner is to go on in the screen of the browser
 }
 
 // Session is one sign-in. Its methods are safe to call from the pages
@@ -48,7 +59,9 @@ type Session struct {
 }
 
 func NewSession() *Session {
-	return &Session{st: Status{Running: true, Message: "ログインの画面を開いています。"}, codes: make(chan string, 1), Poll: time.Second}
+	s := &Session{st: Status{AttemptID: rand.Text(), Running: true, Message: "ログインの画面を開いています。"}, codes: make(chan string, 1), Poll: time.Second}
+	s.diagnose("start", "web_form", browserScreen{})
+	return s
 }
 
 func (s *Session) Status() Status {
@@ -65,6 +78,11 @@ func (s *Session) set(change func(*Status)) {
 
 // Code passes the one-time code the owner typed on the web page.
 func (s *Session) Code(code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.st.Running || !s.st.NeedCode {
+		return false
+	}
 	select {
 	case s.codes <- strings.TrimSpace(code):
 		return true
@@ -74,51 +92,69 @@ func (s *Session) Code(code string) bool {
 }
 
 type screen struct {
-	URL     string `json:"url"`
-	Kind    string `json:"kind"`
-	Number  string `json:"number"`
-	Message string `json:"message"`
+	URL    string `json:"url"`
+	Kind   string `json:"kind"`
+	Number string `json:"number"`
+	Error  bool   `json:"error"`
 }
 
+// assignedAppVisible reports whether My Apps shows a tile for an assigned
+// app. Each tile is a link that signs in to the app through the My Apps
+// launcher. The suite header's app launcher uses ids like O365_AppTile_,
+// but those links are drawn only while that menu is open, so they say
+// nothing about the apps assigned to the account.
+const assignedAppVisible = `[...document.querySelectorAll('a[href^="` + appLauncherSignIn + `"]')].some(e => e.getClientRects().length !== 0)`
+
+const appLauncherSignIn = "https://launcher.myapps.microsoft.com/api/signin/"
+
 const readScreen = `(() => {
-  const u = location.href;
+  const origin = location.origin;
+  const u = origin + location.pathname;
   const vis = s => { const e = document.querySelector(s); return e && e.offsetParent !== null ? e : null; };
   const text = s => { const e = vis(s); return e ? e.innerText.trim() : ''; };
-  if (!u.startsWith('` + LoginHost + `')) return {url: u, kind: document.readyState === 'complete' ? 'away' : 'loading'};
-  const err = text('#usernameError') || text('#passwordError') || text('#idTD_Error') || text('.alert-error');
+  if (origin === '` + appsOrigin + `' || origin === '` + alternateAppsOrigin + `') {
+    // Assigned My Apps tiles are rendered in the signed-in portal.
+    if (` + assignedAppVisible + `) {
+      return {url: u, kind: 'apps'};
+    }
+    return {url: u, kind: document.readyState === 'complete' ? 'apps_unconfirmed' : 'loading'};
+  }
+  if (origin === '` + federatedLoginOrigin + `') {
+    return {url: u, kind: document.readyState === 'complete' ? 'federated_login' : 'loading'};
+  }
+  if (origin !== '` + loginOrigin + `') {
+    return {url: u, kind: document.readyState === 'complete' ? 'other_page' : 'loading'};
+  }
+  const error = Boolean(text('#usernameError') || text('#passwordError') || text('#idTD_Error') || text('.alert-error'));
   if (vis('#idRichContext_DisplaySign')) return {url: u, kind: 'number', number: text('#idRichContext_DisplaySign')};
-  if (vis('input[name=otc]')) return {url: u, kind: 'code', message: err};
-  if (vis('input[name=passwd]')) return {url: u, kind: 'password', message: err};
-  if (vis('input[name=loginfmt]')) return {url: u, kind: 'email', message: err};
+  if (vis('input[name=otc]')) return {url: u, kind: 'code', error};
+  if (vis('input[name=passwd]')) return {url: u, kind: 'password', error};
+  if (vis('input[name=loginfmt]')) return {url: u, kind: 'email', error};
   if (vis('#KmsiCheckboxField') || vis('input[name=DontShowAgain]')) return {url: u, kind: 'stay'};
   if (vis('#tilesHolder') || vis('#otherTile')) return {url: u, kind: 'pick'};
   if (vis('#idDiv_SAOTCS_Proofs')) return {url: u, kind: 'choose'};
-  if (vis('#idDiv_SAOTCAS_Title')) return {url: u, kind: 'approve', message: text('#idDiv_SAOTCAS_Description')};
-  if (err) return {url: u, kind: 'error', message: err};
+  if (vis('#idDiv_SAOTCAS_Title')) return {url: u, kind: 'approve'};
+  if (error) return {url: u, kind: 'error'};
   return {url: u, kind: document.readyState === 'complete' ? 'unknown' : 'loading'};
 })()`
 
-// focus empties and focuses an input, only on the sign-in host.
-func focus(selector string) string {
-	return `(() => { if (!location.href.startsWith('` + LoginHost + `')) return false;
-  const e = document.querySelector(` + quote(selector) + `); if (!e || e.offsetParent === null) return false;
-  e.value = ''; e.dispatchEvent(new Event('input', {bubbles: true})); e.focus(); return document.activeElement === e; })()`
-}
-
 func click(selector string) string {
-	return `(() => { const e = document.querySelector(` + quote(selector) + `); if (!e) return false; e.click(); return true; })()`
+	return `(() => { if (location.origin !== '` + loginOrigin + `') return false;
+  const e = document.querySelector(` + quote(selector) + `); if (!e) return false; e.click(); return true; })()`
 }
 
 // pickAccount clicks the tile of the address, or "another account".
 func pickAccount(email string) string {
-	return `(() => { const want = ` + quote(strings.ToLower(email)) + `;
+	return `(() => { if (location.origin !== '` + loginOrigin + `') return false;
+  const want = ` + quote(strings.ToLower(email)) + `;
   for (const e of document.querySelectorAll('[data-test-id]')) {
     if ((e.getAttribute('data-test-id') || '').toLowerCase() === want || (e.innerText || '').toLowerCase().includes(want)) { e.click(); return true; }
   }
   const other = document.querySelector('#otherTile'); if (other) { other.click(); return true; } return false; })()`
 }
 
-const chooseMethod = `(() => { for (const v of ['PhoneAppNotification', 'PhoneAppOTP']) {
+const chooseMethod = `(() => { if (location.origin !== '` + loginOrigin + `') return false;
+  for (const v of ['PhoneAppNotification', 'PhoneAppOTP']) {
   const e = document.querySelector('[data-value="' + v + '"]'); if (e) { e.click(); return true; } } return false; })()`
 
 func quote(s string) string {
@@ -132,10 +168,9 @@ type driver struct {
 	page     Page
 	email    string
 	password string
-	sawLogin bool
 	sent     map[string]bool
-	strange  int
-	away     int
+	last     browserScreen
+	repeated int
 }
 
 // Run signs in. It returns when the sign-in is done, has failed, or is
@@ -149,15 +184,14 @@ func (s *Session) Run(ctx context.Context, page Page, email, password string) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.finish(func(st *Status) {
-				st.Handoff, st.Message = true, "時間内にログインを終えられませんでした。「ブラウザー」のページの画面で、続きを進めてください。"
-			})
+			d.handoff("deadline", "時間内にログインを確認できませんでした。「ブラウザー」のページの画面で、続きを進めてください。")
 			return
 		case <-tick.C:
 		}
 		var sc screen
 		if err := page.Eval(ctx, readScreen, &sc); err != nil {
-			continue // the page is moving to the next one
+			d.observe(browserScreen{kind: "unreadable"})
+			continue
 		}
 		if d.step(ctx, sc) {
 			return
@@ -166,23 +200,32 @@ func (s *Session) Run(ctx context.Context, page Page, email, password string) {
 }
 
 // Fail ends the session before it ran, such as when no tab could be opened.
-func (s *Session) Fail(message string) {
-	s.finish(func(st *Status) { st.Failed, st.Message = true, message })
+func (s *Session) Fail() {
+	s.diagnose("failed", "open_browser", browserScreen{})
+	s.finish(func(st *Status) {
+		st.Failed, st.Message = true, "そばのブラウザーでログインの画面を開けませんでした。"
+	})
 }
 
 func (s *Session) finish(change func(*Status)) {
 	s.set(func(st *Status) {
 		st.Running, st.Number, st.NeedCode = false, "", false
+		select {
+		case <-s.codes:
+		default:
+		}
 		change(st)
 	})
 }
 
-func (d *driver) fail(message string) bool {
+func (d *driver) fail(reason, message string) bool {
+	d.s.diagnose("failed", reason, d.last)
 	d.s.finish(func(st *Status) { st.Failed, st.Message = true, message })
 	return true
 }
 
-func (d *driver) handoff(message string) bool {
+func (d *driver) handoff(reason, message string) bool {
+	d.s.diagnose("handoff", reason, d.last)
 	d.s.finish(func(st *Status) { st.Handoff, st.Message = true, message })
 	return true
 }
@@ -193,28 +236,36 @@ func (d *driver) say(message string) {
 
 // step acts on one reading of the page. It reports whether the run ends.
 func (d *driver) step(ctx context.Context, sc screen) bool {
-	if sc.Kind != "unknown" {
-		d.strange = 0
-	}
-	switch sc.Kind {
+	current := classify(sc)
+	d.observe(current)
+	switch current.kind {
 	case "loading":
 		return false
-	case "away":
-		d.away++
-		// The first page may sign in at once, or pass through other pages
-		// before it reaches the sign-in.
-		if d.sawLogin && d.away >= 3 || d.away >= 20 {
-			d.s.finish(func(st *Status) { st.Done, st.Message = true, "ログインが済みました。" })
-			return true
+	case "apps":
+		d.s.diagnose("done", "assigned_app_visible", current)
+		d.s.finish(func(st *Status) {
+			st.Done, st.Message = true, "ログインが済みました。Microsoftのマイアプリを開けることを確認しました。"
+		})
+		return true
+	case "apps_unconfirmed":
+		if d.repeated >= 20 {
+			return d.handoff("apps_not_visible", "Microsoftのマイアプリは開きましたが、ログイン後の画面を確認できませんでした。「ブラウザー」のページでご確認ください。")
 		}
 		return false
-	}
-	d.sawLogin, d.away = true, 0
-	switch sc.Kind {
+	case "federated_login":
+		if d.repeated >= 5 {
+			return d.handoff("microsoft_browser_required", "Microsoftの認証画面に進みました。開いたタブを残しています。「ブラウザー」のページで、その画面に出ている方法でログインを続けてください。")
+		}
+		return false
+	case "other_page":
+		if d.repeated >= 5 {
+			return d.handoff("unexpected_page", "ログインの途中で別の画面に移りました。「ブラウザー」のページの画面で、続きを進めてください。")
+		}
+		return false
 	case "email":
 		if d.sent["email"] {
-			if sc.Message != "" {
-				return d.fail("メールアドレスが受け付けられませんでした：" + sc.Message)
+			if sc.Error {
+				return d.fail("email_rejected", "メールアドレスが受け付けられませんでした。")
 			}
 			return false
 		}
@@ -229,8 +280,8 @@ func (d *driver) step(ctx context.Context, sc screen) bool {
 		}
 	case "password":
 		if d.sent["password"] {
-			if sc.Message != "" {
-				return d.fail("パスワードが受け付けられませんでした：" + sc.Message + "　同じパスワードでは、もう試しません。")
+			if sc.Error {
+				return d.fail("password_rejected", "パスワードが受け付けられませんでした。")
 			}
 			return false
 		}
@@ -245,7 +296,7 @@ func (d *driver) step(ctx context.Context, sc screen) bool {
 			st.Message = "スマートフォンのAuthenticatorに出た確認で、この番号を選んで承認してください。"
 		})
 	case "approve":
-		d.say("スマートフォンのAuthenticatorに出た確認を承認してください。" + sc.Message)
+		d.say("スマートフォンのAuthenticatorに出た確認を承認してください。")
 	case "code":
 		return d.code(ctx, sc)
 	case "stay":
@@ -261,13 +312,13 @@ func (d *driver) step(ctx context.Context, sc screen) bool {
 		d.sent["choose"] = true
 		var ok bool
 		if d.page.Eval(ctx, chooseMethod, &ok); !ok {
-			return d.handoff("この画面では、確認の方法を選べませんでした。「ブラウザー」のページの画面で、続きを進めてください。")
+			return d.handoff("method_unavailable", "この画面では、確認の方法を選べませんでした。「ブラウザー」のページの画面で、続きを進めてください。")
 		}
 	case "error":
-		return d.fail("ログインの画面にエラーが出ました：" + sc.Message)
+		return d.fail("provider_error", "ログインの画面にエラーが出ました。「ブラウザー」のページでご確認ください。")
 	default:
-		if d.strange++; d.strange >= 10 {
-			return d.handoff("わたしが見分けられない画面になりました。「ブラウザー」のページの画面で、続きを進めてください。")
+		if d.repeated >= 10 {
+			return d.handoff("unknown_screen", "わたしが見分けられない画面になりました。「ブラウザー」のページの画面で、続きを進めてください。")
 		}
 	}
 	return false
@@ -275,22 +326,25 @@ func (d *driver) step(ctx context.Context, sc screen) bool {
 
 // enter types text into an input of the sign-in page and presses the button.
 func (d *driver) enter(ctx context.Context, input, text, button string) bool {
-	var focused bool
-	if err := d.page.Eval(ctx, focus(input), &focused); err != nil || !focused {
-		return d.handoff("入力欄を見つけられなかったので、入力しませんでした。「ブラウザー」のページの画面で、続きを進めてください。")
+	filled, err := d.page.Fill(ctx, input, text)
+	if err != nil {
+		return d.handoff("input_failed", "入力を確認できませんでした。「ブラウザー」のページでご確認ください。")
 	}
-	if err := d.page.Type(ctx, text); err != nil {
-		return d.fail("入力できませんでした: " + err.Error())
+	if !filled {
+		return d.handoff("field_unavailable", "Microsoftの入力欄を確認できませんでした。「ブラウザー」のページの画面で、続きを進めてください。")
 	}
 	var ok bool
-	d.page.Eval(ctx, click(button), &ok)
+	if err := d.page.Eval(ctx, click(button), &ok); err != nil || !ok {
+		return d.handoff("submit_unconfirmed", "入力後に画面が変わり、送信を確認できませんでした。「ブラウザー」のページでご確認ください。")
+	}
+	d.s.diagnose("submit", "provider_button_clicked", d.last)
 	return false
 }
 
 func (d *driver) code(ctx context.Context, sc screen) bool {
 	if d.sent["code"] {
-		if sc.Message != "" {
-			return d.fail("確認のコードが受け付けられませんでした：" + sc.Message)
+		if sc.Error {
+			return d.fail("code_rejected", "確認のコードが受け付けられませんでした。")
 		}
 		return false
 	}

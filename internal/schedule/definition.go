@@ -17,7 +17,7 @@ import (
 
 // timings replace one another as a whole: a time of the records must not mix
 // with a day of the week of the definition that comes with lacia.
-var timings = []string{"every", "daily", "weekdays"}
+var timings = append([]string{"schedule"}, oldTimings...)
 
 // overridable are the fields routine.local.md may set besides the timings. The
 // shape of the result is not among them: it belongs to the text that tells how
@@ -165,6 +165,8 @@ type Definition struct {
 	// to it. A routine of the records alone has only Prompt.
 	Base, Added string
 	Note        string
+	// At is the clock of the nightly routine, HH:MM, empty when it is off.
+	At string
 	// Local is the file of the records, empty when they do not have the
 	// routine.
 	Local          string
@@ -199,7 +201,8 @@ func Define(root, name string, loc *time.Location) (Definition, bool) {
 		return Definition{}, false
 	}
 	l := layers{base: builtinDoc(name, cfg), hasBase: true}
-	job := Job{Name: name, ID: name, Area: task.SystemArea, location: loc}
+	off, _ := daysOff(cfg.BusinessDaysOff)
+	job := Job{Name: name, ID: name, Area: task.SystemArea, location: loc, daysOff: off}
 	job.Err = errorText(parse(l.merged().String(), &job))
 	job.Enabled = false
 	return Definition{Job: job, Fields: l.fields(), Base: strings.TrimSpace(l.base.Body), root: root}, true
@@ -261,6 +264,9 @@ func (d Definition) Text(version string, now time.Time) string {
 	}
 	for _, f := range d.Settings() {
 		fmt.Fprintf(&b, "  %-24s%s\n", f.Key+": "+f.Value, f.Source())
+	}
+	if plan := d.Plan(now); plan != "" {
+		fmt.Fprintln(&b, plan)
 	}
 	if d.Note != "" {
 		fmt.Fprintln(&b, d.Note)

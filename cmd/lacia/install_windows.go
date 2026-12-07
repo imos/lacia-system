@@ -59,11 +59,16 @@ func trialFlags(fs *flag.FlagSet, o *setupOptions) {
 	fs.BoolVar(&o.windowsUpdate, "windows-update", false, "Windowsの試験版を更新します。自動起動の登録を引き継ぎます")
 }
 
-// putOnPath puts the tools directory in PATH while lacia setup runs, so that
-// what it starts finds lacia.
-func putOnPath(bin string) (func(), error) {
+// putOnPath puts lacia in PATH while lacia setup runs, so that what it
+// starts finds it: the launcher in ~/.local/bin first, where it is placed,
+// and then the copy in the tools directory.
+func putOnPath(bin string, launcher bool) (func(), error) {
 	oldPath := os.Getenv("PATH")
-	os.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+oldPath)
+	dirs := filepath.Dir(bin)
+	if launcher {
+		dirs = userBin() + string(os.PathListSeparator) + dirs
+	}
+	os.Setenv("PATH", dirs+string(os.PathListSeparator)+oldPath)
 	return func() { os.Setenv("PATH", oldPath) }, nil
 }
 
@@ -258,3 +263,6 @@ func checkUninstall(dir string) error {
 	}
 	return nil
 }
+
+// layoutRefused is why lacia layout migrate does not run here, or "".
+const layoutRefused = "Windowsでは、まだ置き場所を移せません。いまの置き場所のまま動きます"

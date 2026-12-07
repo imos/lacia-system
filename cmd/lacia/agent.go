@@ -20,6 +20,7 @@ import (
 	"github.com/imos/lacia-system/internal/agentcli"
 	"github.com/imos/lacia-system/internal/effect/disk"
 	"github.com/imos/lacia-system/internal/effect/network"
+	"github.com/imos/lacia-system/internal/home"
 	"github.com/imos/lacia-system/internal/login"
 	"github.com/imos/lacia-system/internal/notify"
 	"github.com/imos/lacia-system/internal/schedule"
@@ -44,11 +45,12 @@ type agentConfig struct {
 		Target     string `json:"target"`      // e.g. service/lacia
 		RemotePort int    `json:"remote_port"` // the port of the target
 	} `json:"transport"`
-	Site      string               `json:"site"`       // base URL opened from a notification; default transport.url, then localSite
-	TasksRepo string               `json:"tasks_repo"` // read-only copy to keep up to date
-	Place     string               `json:"place"`      // this agent's place for handovers; default local
-	Schedule  *agentScheduleConfig `json:"schedule,omitempty"`
-	WorkAuth  *workAuthConfig      `json:"work_auth_recovery,omitempty"`
+	Site        string               `json:"site"`       // base URL opened from a notification; default transport.url, then localSite
+	TasksRepo   string               `json:"tasks_repo"` // read-only copy to keep up to date
+	Place       string               `json:"place"`      // this agent's place for handovers; default local
+	Schedule    *agentScheduleConfig `json:"schedule,omitempty"`
+	WorkAuth    *workAuthConfig      `json:"work_auth_recovery,omitempty"`
+	DailyBackup bool                 `json:"daily_backup,omitempty"`
 }
 
 // runAgent talks to lacia serve locally or on another server. It starts a
@@ -72,7 +74,15 @@ func runAgent(args []string) error {
 	if *configPath == "" || *stateDir == "" {
 		return errors.New("--configと--stateを指定してください")
 	}
-	files, err := disk.OpenNotifierState(*stateDir)
+	raw, err := os.ReadFile(*configPath)
+	if err != nil {
+		return err
+	}
+	var cfg agentConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("設定ファイルを読めませんでした: %w", err)
+	}
+	files, err := disk.OpenNotifierState(agentState(*stateDir, cfg.TasksRepo))
 	if err != nil {
 		return err
 	}
@@ -87,18 +97,12 @@ func runAgent(args []string) error {
 	if err := files.RemoveFile(agentStopName); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-
-	raw, err := os.ReadFile(*configPath)
-	if err != nil {
-		return err
-	}
-	var cfg agentConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return fmt.Errorf("設定ファイルを読めませんでした: %w", err)
-	}
 	t := cfg.Transport
 	if (t.Kubectl != "" || t.Context != "") && (t.Target == "" || t.RemotePort == 0) {
 		return errors.New("設定のtransportに、つなぐ先（target）とそのポート（remote_port）を書いてください")
+	}
+	if cfg.DailyBackup && (t.URL != "" || t.Context == "" || t.Namespace == "") {
+		return errors.New("daily_backupを使うには、transportにKubernetesのcontextとnamespaceを指定してください")
 	}
 	direct := strings.TrimRight(t.URL, "/")
 	if direct == "" && t.Kubectl == "" && t.Context == "" {
@@ -121,6 +125,16 @@ func runAgent(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if cfg.DailyBackup {
+		done := make(chan struct{})
+		target := backupTarget{kubectl: t.Kubectl, context: t.Context, namespace: t.Namespace,
+			deployment: "lacia", container: "runtime", server: "http://127.0.0.1:8080"}
+		go func() {
+			defer close(done)
+			runDailyBackup(ctx, target, logFile)
+		}()
+		defer func() { stop(); <-done }()
+	}
 	forward := &agent.Forward{Kubectl: t.Kubectl, Context: t.Context, Namespace: t.Namespace, Target: t.Target, LocalPort: t.Port, RemotePort: t.RemotePort}
 	const manifestName, stateName = "manifest.json", "agent-state.json"
 	state, err := notify.LoadState(files, stateName)
@@ -129,6 +143,16 @@ func runAgent(args []string) error {
 		return err
 	}
 	mirror := mirrorPoll{dir: cfg.TasksRepo, site: cfg.Site, files: files, stateName: stateName, state: state}
+	// The other lacias of the machine kept to be read only, as the file of
+	// the machine names them now.
+	keeper := &agent.Keeper{Files: files, Name: "mirrors.json"}
+	keepMirrors := func(manifest *notify.Manifest, now time.Time, enabled bool) {
+		kept := keptLacias(home.MachineSettings(os.Getenv), cfg.TasksRepo)
+		go keeper.Tick(ctx, now, kept)
+		if enabled {
+			manifest.Notices = append(manifest.Notices, mirrorNotices(kept, keeper.Status(), cfg.Site, "lacia agentのログ（worker.log）")...)
+		}
+	}
 	var transportFailure agent.ConnectionFailure
 	recovery := startWorkAuthRecovery(files, cfg, direct, *approvalUI, *parentPID)
 	if recovery != nil {
@@ -149,6 +173,7 @@ func runAgent(args []string) error {
 			Calendar: notify.HealthDisabled, Transport: notify.HealthFailed,
 		}}
 		mirror.display(&manifest, now, config.Enabled)
+		keepMirrors(&manifest, now, config.Enabled)
 		recovery.display(&manifest, now, config.Enabled, transportFailure)
 		if err := notify.WriteManifest(files, manifestName, manifest); err != nil {
 			slog.Error("write manifest", "detail", "通知アプリに渡す通知の一覧を保存できませんでした。", "error", err)
@@ -193,17 +218,13 @@ func runAgent(args []string) error {
 	watcher.Host, _ = os.Hostname()
 	// The logins of this machine (the same list `lacia codex --login`
 	// reads), the default one first. Without any, Codex as it is installed.
-	listPath := login.ListPath(os.Getenv)
-	if info, err := os.Stat(listPath); err == nil {
-		watcher.LoginRevision = fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
-	}
-	list, err := login.LoadList(listPath)
+	list, err := login.LoadList(login.ListPath(os.Getenv))
 	if err != nil {
 		return err
 	}
 	watcher.Logins = list.DeviceLogins()
 	withModels(list, watcher.Logins[agentcli.Codex])
-	if self, err := os.Executable(); err == nil {
+	if self, err := lastingSelf(); err == nil {
 		watcher.Path = append(watcher.Path, filepath.Dir(self))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -374,6 +395,7 @@ func runAgent(args []string) error {
 		mirror.observe(ctx, in.Now, revision, in.TasksErr)
 		manifest := notify.Plan(in, state)
 		mirror.display(&manifest, in.Now, config.Enabled)
+		keepMirrors(&manifest, in.Now, config.Enabled)
 		recovery.display(&manifest, in.Now, config.Enabled, transportFailure)
 		stateErr := notify.SaveState(files, stateName, state)
 		if stateErr != nil {

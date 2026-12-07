@@ -66,36 +66,6 @@ func TestAskKeepStatusEndToEnd(t *testing.T) {
 	}
 }
 
-func TestAskResumeEndToEnd(t *testing.T) {
-	store, err := task.Open(testrecords.Init(t, t.TempDir()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	testrecords.CloseLater(t, store)
-	record, _ := store.Create(task.NewTask{Area: "work", Title: "再開", Status: task.Review})
-	q, _ := request.Open(testDir(t, t.TempDir()))
-	q.Add(request.Request{ID: "original-request", TaskID: record.ID, Text: "private-original"})
-	q.Resolve("original-request", request.Unknown, "partial-result", "interrupted", false)
-	handler, _ := (&web.Server{Store: store, Requests: q}).Handler()
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	t.Setenv("LACIA_API", server.URL)
-	for _, args := range [][]string{{"--resume", "original-request", "--id", "cli-resume"}, {"--resume", "original-request"}} {
-		if err := runAsk(args); err != nil {
-			t.Fatal(err)
-		}
-	}
-	saved, ok := q.Get("cli-resume")
-	if !ok || saved.ResumeOf != "original-request" || saved.Text != "private-original" || q.Pending() != 1 {
-		t.Fatalf("resume lost: %+v", saved)
-	}
-	for _, args := range [][]string{{"--resume", "original-request", "replacement"}, {"--resume", "original-request", "--task", record.ID}, {"--resume", "original-request", "--keep-status"}, {"--resume", "original-request", "--area", "work"}} {
-		if err := runAsk(args); err == nil {
-			t.Fatal("accepted incompatible resume flags")
-		}
-	}
-}
-
 func TestAskWaitStopsAtTheLimitAndKeepsTheRequest(t *testing.T) {
 	store, err := task.Open(testrecords.Init(t, t.TempDir()))
 	if err != nil {

@@ -1,7 +1,6 @@
 package task
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -18,19 +17,10 @@ const (
 	openLabel      = "残っていること"
 	uncheckedLabel = "まだ確かめていないこと"
 
-	// MaxRoundRefusals is how many times in a round a change of status is
-	// refused. The next one goes through, so that the owner is told even
-	// when a conversation cannot put the body right.
-	MaxRoundRefusals = 2
-
 	// keptLines is how many lines of the last round may stay: a link or a
 	// phrase may well come up again.
 	keptLines = 3
 )
-
-// ErrRoundUnrevised marks a change of status refused because 「今回したこと」
-// still holds the round before.
-var ErrRoundUnrevised = errors.New("「今回したこと」を直してから、もう1度状態を変えてください")
 
 var datedLine = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
 
@@ -49,9 +39,10 @@ func firstLine(text string) string {
 	return strings.TrimSpace(line)
 }
 
-// RoundProblems lists why the body may not end the round yet. It names only
-// what can be told for certain and put right by editing. A section the round
-// left alone, as when a question was answered, is not looked at.
+// RoundProblems lists why 「今回したこと」 may not tell the round that just
+// ended. It names only what can be told for certain and put right by
+// editing. A section the round left alone, as when a question was answered,
+// is not looked at. The change of status goes through either way.
 func RoundProblems(previous, body string) []string {
 	before, after := Section(previous, reportSection), Section(body, reportSection)
 	if after == "" || after == before {
@@ -99,43 +90,6 @@ func lastRound(lines []Line) (body string, since []Line) {
 	return "", lines
 }
 
-func countRefusals(lines []Line) int {
-	n := 0
-	for _, line := range lines {
-		if line.OK && line.Event.Type == EventRefused {
-			n++
-		}
-	}
-	return n
-}
-
-// FinishRound changes the status for a conversation. Where that ends a
-// round, it first looks at whether the body was revised; see RoundProblems.
-func (s *Store) FinishRound(ref string, status Status, actor, note string) (Task, bool, error) {
-	current, err := s.Get(ref)
-	if err != nil || current.Routine || current.Status != Doing || status == Doing || status == Todo || status == Cancelled || s.noTasks {
-		return s.SetStatus(ref, status, actor, note)
-	}
-	lines, err := s.statusHistory(current.Dir)
-	if err != nil {
-		return Task{}, false, err
-	}
-	previous, since := lastRound(lines)
-	problems := RoundProblems(previous, current.Body)
-	if len(problems) == 0 {
-		return s.SetStatus(ref, status, actor, note)
-	}
-	if n := countRefusals(since); n < MaxRoundRefusals {
-		list := "\n- " + strings.Join(problems, "\n- ")
-		e := Event{Type: EventRefused, By: actor, To: string(status), Text: fmt.Sprintf("「%s」への変更を受け付けませんでした（この回で%d度目）。%s", status.Label(), n+1, list)}
-		if err := s.Log(ref, e); err != nil {
-			return Task{}, false, err
-		}
-		return Task{}, false, fmt.Errorf("%w。%s", ErrRoundUnrevised, list)
-	}
-	return s.SetStatus(ref, status, actor, note+"「今回したこと」が直っていないまま、受け付けました。")
-}
-
 // Round is one round as it ended.
 type Round struct {
 	Number int
@@ -146,9 +100,6 @@ type Round struct {
 	// thing written to the history in it.
 	Headline, Trigger, Result string
 	Dropped                   []Event // items and lines that left the body
-	// Unrevised is why the change of status was refused, when it went
-	// through in the end with nothing changed.
-	Unrevised []string
 }
 
 // Report is what the round says it did.
@@ -189,9 +140,6 @@ func Rounds(lines []Line) []Round {
 			if past.OK && past.Event.Type == EventDropped {
 				r.Dropped = append(r.Dropped, past.Event)
 			}
-		}
-		if countRefusals(events) >= MaxRoundRefusals {
-			r.Unrevised = RoundProblems(previous, r.Body)
 		}
 		out = append(out, r)
 		previous, start = e.Body, i+1
@@ -242,27 +190,11 @@ func shorten(text string) string {
 	return text
 }
 
-// Unrevised tells why the last round was let through with 「今回したこと」
-// not put right, as long as the body still shows it.
-func Unrevised(t Task, rounds []Round) []string {
-	if t.Status == Doing || len(rounds) == 0 {
-		return nil
-	}
-	last := rounds[len(rounds)-1]
-	if Section(t.Body, reportSection) != last.Report() {
-		return nil
-	}
-	return last.Unrevised
-}
-
 // roundAdvice is what a conversation is told when it ends a round: the round
 // as it stands can be read, but the body may not have kept up with it.
 func roundAdvice(t Task, lines []Line) []string {
-	var out []string
-	for _, w := range bodyWarnings(t.Body) {
-		out = append(out, w.String())
-	}
 	previous, since := lastRound(lines)
+	out := RoundProblems(previous, t.Body)
 	worked := false
 	for _, line := range since {
 		e := line.Event

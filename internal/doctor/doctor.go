@@ -3,38 +3,27 @@
 package doctor
 
 import (
-	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/imos/lacia-system"
-	"github.com/imos/lacia-system/internal/mdlink"
 	"github.com/imos/lacia-system/internal/project"
 	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
 )
 
 // Known are the top-level names lacia reads and writes, including the
-// schedules/ and routines/ of older layouts, which are pointed out on their
-// own.
+// schedules/ and routines/ of older layouts and the TODO.md that older
+// versions wrote, which are pointed out on their own.
 var Known = []string{".lacia", "AGENTS.md", "CLAUDE.md", "README.md", "TODO.md", "rules", "memory", "schedules", "routines", "log", "areas", "archive", "local"}
-
-// template are the top-level names the template repository put into records
-// for make install. lacia setup carries the tools now; templateMarks tell
-// that the names came from the template, and not from the owner.
-var (
-	template      = []string{"LACIA_SOURCE", "LACIA_VERSION", "Makefile", "tools"}
-	templateMarks = []string{"LACIA_SOURCE", "LACIA_VERSION", "tools/autostart.sh"}
-)
 
 // taskEntries are what a task directory may hold.
 var taskEntries = map[string]bool{"task.md": true, "notes.md": true, task.HistoryFile: true, task.ArtifactsDir: true, task.FilesDir: true}
@@ -103,7 +92,6 @@ func CheckWithState(root string, links bool, context task.StateContext) Report {
 			checkTask(&r, root, t)
 		}
 		checkProjects(&r, root, cfg)
-		checkDocuments(&r, root, cfg, jobs)
 	}
 	for _, note := range schedule.Notes(root) {
 		r.notef("%s", note.Text)
@@ -111,6 +99,8 @@ func CheckWithState(root string, links bool, context task.StateContext) Report {
 	for _, job := range jobs {
 		if job.Err != "" {
 			r.errorf("予約%sの定義を読めません: %s", job.Name, job.Err)
+		} else if job.Warning != "" {
+			r.notef("予約%s: %s", job.Name, job.Warning)
 		}
 		if !cfg.KeepsTasks() && job.Output == "task" {
 			r.notef("定期タスク%sはoutput: taskですが、この記録はタスクを持たない使い方（.lacia/config.jsonのtasksがfalse）なので、タスクを作れません。結果を返事で伝えるだけならoutput: noneにしてください。", job.Name)
@@ -134,9 +124,6 @@ func checkTaskSetting(r *Report, root string, cfg task.Config) {
 	if cfg.KeepsTasks() {
 		return
 	}
-	if isFile(filepath.Join(root, "TODO.md")) {
-		r.notef("この記録はタスクを持たない使い方なので、サーバーはTODO.mdを作りません。残っているTODO.mdは、消してかまいません。")
-	}
 	store, err := task.Open(root)
 	if err != nil {
 		return
@@ -152,7 +139,7 @@ func checkTaskSetting(r *Report, root string, cfg task.Config) {
 // checkLayout looks at the top of a repository.
 func checkLayout(r *Report, root string, cfg task.Config) {
 	known := map[string]bool{}
-	for _, name := range append(append([]string{}, Known...), template...) {
+	for _, name := range Known {
 		known[name] = true
 	}
 	inConfig := map[string]bool{}
@@ -188,7 +175,9 @@ func checkLayout(r *Report, root string, cfg task.Config) {
 	if len(own) > 0 {
 		r.notef("最上位に、laciaの読まない名前があります。各自のものとして扱います: %s", strings.Join(own, "、"))
 	}
-	checkTemplate(r, root)
+	if isFile(filepath.Join(root, "TODO.md")) {
+		r.notef("TODO.mdは、以前のバージョンが作っていたタスクの一覧です。いまは作らず、更新もしません。タスクの一覧はWebの画面かlacia task listで見られるので、残っているTODO.mdは消してかまいません。")
+	}
 }
 
 // checkSystemArea looks for what is not a routine in the area lacia keeps for
@@ -202,25 +191,12 @@ func checkSystemArea(r *Report, root string) {
 	}
 }
 
-// checkTemplate points out the tools a record copied from the template still
-// holds. On a machine moved to lacia setup, its make targets would put back
-// or take away the link and the server registered under the same names.
-func checkTemplate(r *Report, root string) {
-	if !slices.ContainsFunc(templateMarks, func(name string) bool { return exists(root, name) }) {
-		return
-	}
-	var left []string
-	for _, name := range template {
-		if exists(root, name) {
-			left = append(left, name)
-		}
-	}
-	r.notef("以前のひな形の道具が残っています: %s。いまのlaciaは使わないので、消してかまいません。lacia setupで入れた端末では、ひな形のmakeのコマンドを使わないでください。laciaのリンクやサーバーの登録を、以前の形に戻したり外したりします。移し方は、導入の案内の「ひな形から入れたMacを移す」にあります。", strings.Join(left, "、"))
-}
-
 func checkAreaRoutines(r *Report, root string, cfg task.Config) {
 	if exists(root, "routines") {
 		r.errorf("最上位のroutines/が残っています。形式2の定期タスクはareas/<領域>/routines/<ID>/に置いてください。")
+	}
+	if exists(root, "schedules") {
+		r.errorf("最上位のschedules/が残っています。中の定義は動きません。定期タスクはareas/<領域>/routines/<ID>/routine.mdに置いてください。")
 	}
 	allowed := map[string]bool{
 		task.RoutineFile: true, task.RoutineLocalFile: true, "task.md": true, "notes.md": true, "procedure.md": true, "runs": true,
@@ -281,20 +257,10 @@ func checkTask(r *Report, root string, t task.Task) {
 	checkHistory(r, filepath.Join(root, t.Dir, task.HistoryFile), t.Dir+"/"+task.HistoryFile)
 }
 
-// checkHistory looks at each line of a log.jsonl.
+// checkHistory looks at each line of a log.jsonl. A task with no history
+// yet is usual.
 func checkHistory(r *Report, file, rel string) {
-	f, err := os.Open(file)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
-	for n := 1; scanner.Scan(); n++ {
-		line := scanner.Text()
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
+	err := task.ScanHistory(file, func(n int, line string) {
 		var e struct{ At, Type string }
 		switch {
 		case json.Unmarshal([]byte(line), &e) != nil:
@@ -302,8 +268,8 @@ func checkHistory(r *Report, file, rel string) {
 		case e.At == "" || e.Type == "":
 			r.errorf("%sの%d行目に、atかtypeがありません。", rel, n)
 		}
-	}
-	if err := scanner.Err(); err != nil {
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		r.errorf("%sを読めません: %v", rel, err)
 	}
 }
@@ -353,6 +319,7 @@ func checkIgnore(r *Report, root string) {
 // archive/, local/ and the files/ of tasks.
 func checkLinks(r *Report, root string) {
 	var broken []string
+	l := newLinks(root)
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -369,35 +336,8 @@ func checkLinks(r *Report, root string) {
 		if !strings.HasSuffix(rel, ".md") {
 			return nil
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return nil
-		}
-		fenced := false
-		for n, line := range strings.Split(string(data), "\n") {
-			if mdlink.Fence(line) {
-				fenced = !fenced
-				continue
-			}
-			if fenced {
-				continue
-			}
-			for _, l := range mdlink.Find(line) {
-				if dest, err := url.Parse(l.Dest); err == nil && dest.Host == "" && !dest.IsAbs() {
-					name, isDesign := strings.CutPrefix(dest.Path, lacia.DesignRoot)
-					if isDesign {
-						if !lacia.DesignDocumentExists(name) {
-							broken = append(broken, fmt.Sprintf("%s:%d %s", rel, n+1, l.Dest))
-						}
-						continue
-					}
-				}
-				target, _, ok := mdlink.Resolve(rel, l.Dest)
-				if !ok || exists(root, target) {
-					continue
-				}
-				broken = append(broken, fmt.Sprintf("%s:%d %s", rel, n+1, l.Dest))
-			}
+		if text, ok := readText(p); ok {
+			broken = append(broken, l.file(rel, text)...)
 		}
 		return nil
 	})
@@ -410,7 +350,7 @@ func checkLinks(r *Report, root string) {
 	if len(shown) > MaxBrokenShown {
 		shown = shown[:MaxBrokenShown]
 	}
-	r.notef("行き先が見つからない相対リンクが%d個あります。先頭から%d個を表示します。\n  %s", len(broken), len(shown), strings.Join(shown, "\n  "))
+	r.notef("行き先が見つからないリンクが%d個あります。先頭から%d個を表示します。\n  %s", len(broken), len(shown), strings.Join(shown, "\n  "))
 }
 
 func exists(root, target string) bool {

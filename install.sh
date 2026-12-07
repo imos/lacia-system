@@ -3,8 +3,8 @@
 #
 #   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/imos/lacia-system/main/install.sh | sh
 #
-# It fetches the binary for this machine and SHA256SUMS from the latest
-# release, checks the one against the other, and runs lacia setup of the
+# It fetches the binary for this machine, its launcher when the release has
+# one, and SHA256SUMS from the latest release, checks them against the list, and runs lacia setup of the
 # binary, which puts it in place and asks the rest. Arguments go to lacia
 # setup (sh -s -- --repo <URL>), and so do LACIA_GOOGLE_CLIENT_ID and
 # LACIA_GOOGLE_CLIENT_SECRET, being in the environment. It asks nothing
@@ -46,6 +46,17 @@ main() {
 		fail "取得した${asset}が、チェックサムの一覧と合いません。取得の途中で壊れたおそれがあります。もう1度実行してください。"
 	fi
 	chmod +x "$dir/lacia"
+	# The launcher that becomes ~/.local/bin/lacia comes with the releases
+	# that list it; lacia setup finds it beside the binary.
+	launcher=$(echo "$asset" | sed 's/^lacia-/lacia-launcher-/')
+	want=$(awk -v name="$launcher" '$2 == name || $2 == "*" name { print $1 }' "$dir/SHA256SUMS")
+	if [ -n "$want" ]; then
+		fetch "$url/$launcher" "$dir/lacia-launcher"
+		if [ "$want" != "$(sha256 "$dir/lacia-launcher")" ]; then
+			fail "取得した${launcher}が、チェックサムの一覧と合いません。取得の途中で壊れたおそれがあります。もう1度実行してください。"
+		fi
+		chmod +x "$dir/lacia-launcher"
+	fi
 	"$dir/lacia" setup "$@"
 }
 

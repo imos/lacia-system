@@ -25,10 +25,8 @@ var ErrPackChanged = errors.New("組織パックが先に更新されました�
 
 type State struct {
 	Area          string
-	Auto          bool
 	DestinationID int64
 	Current       *Snapshot
-	Previous      *Snapshot
 }
 
 type storedSnapshot struct {
@@ -40,10 +38,14 @@ type storedSnapshot struct {
 type storedState struct {
 	Schema        int             `json:"schema"`
 	Area          string          `json:"area"`
-	Auto          bool            `json:"auto"`
 	DestinationID int64           `json:"destination_id"`
 	Current       *storedSnapshot `json:"current"`
-	Previous      *storedSnapshot `json:"previous,omitempty"`
+	// Auto and Previous are what versions before 2026-12-07 kept for
+	// lacia pack mode and lacia pack rollback. They are read, so that such
+	// a record still loads, and dropped at the next change: the documents
+	// are always taken in, and Git keeps the earlier record.
+	Auto     bool            `json:"auto,omitempty"`
+	Previous json.RawMessage `json:"previous,omitempty"`
 }
 
 // legacyLock is where versions before 2026-12 kept the lock, inside the
@@ -122,7 +124,7 @@ func validArea(area string) bool {
 }
 
 func (d storedState) state() (State, error) {
-	state := State{Area: d.Area, Auto: d.Auto, DestinationID: d.DestinationID}
+	state := State{Area: d.Area, DestinationID: d.DestinationID}
 	if d.Schema == 0 {
 		return state, nil
 	}
@@ -130,12 +132,6 @@ func (d storedState) state() (State, error) {
 		return State{}, err
 	}
 	state.Current = d.Current.Snapshot
-	if d.Previous != nil {
-		if err := d.Previous.verify(); err != nil {
-			return State{}, err
-		}
-		state.Previous = d.Previous.Snapshot
-	}
 	return state, nil
 }
 
@@ -196,45 +192,20 @@ func (s Store) Apply(next *Snapshot, opts ApplyOptions) (State, error) {
 				return errors.New("この組織パックの変更には、取り込む前に確認が要ります")
 			}
 		}
-		data.Previous = data.Current
 		data.Current = &storedSnapshot{next, snapshotDigest(next), time.Now().UTC()}
+		data.Auto, data.Previous = false, nil
 		return nil
 	})
 }
 
+// CanAutoApply tells a change that the daily check takes in by itself: one
+// that follows the approved branch and changes the documents alone. A
+// change of pack.json waits for lacia pack update.
 func CanAutoApply(current State, next *Snapshot, fastForward bool) bool {
 	base := current.Current
-	return current.Auto && fastForward && base != nil && next != nil && base.Commit != next.Commit &&
+	return fastForward && base != nil && next != nil && base.Commit != next.Commit &&
 		SameRepository(base, next) &&
 		base.Manifest == next.Manifest
-}
-
-func (s Store) SetAuto(enabled bool) (State, error) {
-	return s.change(func(data *storedState) error {
-		if data.Current == nil {
-			return errors.New("組織パックが登録されていません")
-		}
-		data.Auto = enabled
-		return nil
-	})
-}
-
-// Rollback needs only the local copy and leaves automatic updates paused.
-func (s Store) Rollback() (State, error) {
-	return s.change(func(data *storedState) error {
-		if data.Previous == nil {
-			return errors.New("元に戻せる組織パックの写しがありません")
-		}
-		if err := data.Previous.verify(); err != nil {
-			return err
-		}
-		data.Current, data.Previous = data.Previous, data.Current
-		if err := data.Previous.verify(); err != nil {
-			data.Previous = nil
-		}
-		data.Auto = false
-		return nil
-	})
 }
 
 func (s Store) change(apply func(*storedState) error) (State, error) {

@@ -419,9 +419,11 @@ func TestTheMessageForARunningConversationIsShort(t *testing.T) {
 		{ID: "H123456789012345678901234", WaitID: "W12345678", TaskID: "T1066", Then: long, From: "local-claude 2"},
 		{ID: "H123456789012345678901234", TaskID: "T1066", Then: long, From: "local-claude 2"},
 	} {
-		message := handover.QueueMessage(item, task.DefaultOwner)
-		// The tool for sending to a thread takes 1,000 bytes at most.
-		if len(message) > 1000 || !strings.Contains(message, "lacia wait show "+item.ID) || !strings.Contains(message, "lacia wait ack "+item.ID) || strings.Contains(message, "長い依頼") {
+		message := handover.QueueMessage(item, task.DefaultOwner, false)
+		// The body is cut short, so that the small model that relays a
+		// message to Claude Code copies little. codex queue took a message
+		// of 4,500 bytes on 2026-12-07.
+		if len(message) > 3300 || !strings.Contains(message, "lacia wait show "+item.ID) || !strings.Contains(message, "lacia wait ack "+item.ID) || !strings.Contains(message, "続きは") {
 			t.Fatalf("%d bytes: %s", len(message), message)
 		}
 	}

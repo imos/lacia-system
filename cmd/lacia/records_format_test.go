@@ -32,10 +32,8 @@ func TestLegacyRecordsStopBeforeStartingOrWriting(t *testing.T) {
 			for _, args := range [][]string{
 				{"serve", "--root", root, "--state", state, "--addr", "127.0.0.1:0"},
 				{"codex"},
-				{"init", "--user", "田中さん"},
 				{"task", "new", "--area", "work", "--title", "試し"},
 				{"project", "note", "sample", "試し"},
-				{"todo"},
 			} {
 				err := run(args)
 				if err == nil || !strings.Contains(err.Error(), fixture.format+"です") || !strings.Contains(err.Error(), "形式2の記録だけ") {

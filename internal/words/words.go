@@ -17,9 +17,6 @@ const (
 	name            = "words"
 	replaceHeading  = "## 置き換える言葉"
 	considerHeading = "## 前後を読んで決める言葉"
-	// The marks writing.md has where the two lists are shown.
-	replaceMark  = "{{置き換える言葉}}"
-	considerMark = "{{前後を読んで決める言葉}}"
 	// contextRunes is how much of the line is shown on each side of a word.
 	contextRunes = 30
 )
@@ -96,26 +93,6 @@ func Of(terms []Term, replace bool) []Term {
 		}
 	}
 	return out
-}
-
-// Fill writes the list where the rules show it.
-func Fill(root, text string) (string, error) {
-	if !strings.Contains(text, replaceMark) && !strings.Contains(text, considerMark) {
-		return text, nil
-	}
-	terms, err := Load(root)
-	if err != nil {
-		return "", err
-	}
-	table := "| 言葉 | 文で言うとき | 名詞が要るとき |\n| --- | --- | --- |"
-	for _, t := range Of(terms, true) {
-		table += "\n" + strings.ReplaceAll("| "+t.Word+" | "+t.First+" | "+t.Second+" |", "|  |", "| |")
-	}
-	var names []string
-	for _, t := range Of(terms, false) {
-		names = append(names, "「"+t.Word+"」")
-	}
-	return strings.NewReplacer(replaceMark, table, considerMark, strings.Join(names, "")).Replace(text), nil
 }
 
 var (

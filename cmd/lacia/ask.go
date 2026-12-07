@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/imos/lacia-system/internal/request"
@@ -19,7 +18,6 @@ import (
 // second request.
 func runAsk(args []string) error {
 	fs := commandFlags("ask")
-	resume := fs.String("resume", "", "再開する依頼のID。窓口が持ち主から直接受け付けたタスクの依頼で、状態が「結果不明」か「失敗」のときに使えます")
 	taskID := fs.String("task", "", "対象のタスクのID")
 	area := fs.String("area", "", "この依頼でタスクを作るときの領域")
 	source := fs.String("source", "コマンド", "どこからの依頼か")
@@ -30,19 +28,12 @@ func runAsk(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *resume != "" && (*taskID != "" || *area != "" || *keepStatus || len(fs.Args()) > 0) {
-		return errors.New("--resumeと一緒に、依頼の文章、--task、--area、--keep-statusは指定できません")
-	}
 	if *keepStatus && *taskID == "" {
 		return errors.New("--keep-statusには--taskで既存のタスクを指定してください")
 	}
-	text := strings.Join(fs.Args(), " ")
-	if *resume == "" && (text == "-" || text == "") {
-		data, err := os.ReadFile("/dev/stdin")
-		if err != nil {
-			return err
-		}
-		text = string(data)
+	text, err := commandText(fs.Args())
+	if err != nil {
+		return err
 	}
 	if apiBase() == "" {
 		return errors.New(apiAddressHelp)
@@ -57,7 +48,7 @@ func runAsk(args []string) error {
 		policy = request.KeepStatus
 	}
 	var saved request.Request
-	if err := apiCall("POST", "/api/requests", map[string]string{"id": *id, "text": text, "task": *taskID, "area": *area, "source": *source, "status_policy": policy, "resume": *resume}, &saved); err != nil {
+	if err := apiCall("POST", "/api/requests", map[string]string{"id": *id, "text": text, "task": *taskID, "area": *area, "source": *source, "status_policy": policy}, &saved); err != nil {
 		var status *apiStatusError
 		if errors.As(err, &status) && status.code == http.StatusBadRequest {
 			return err

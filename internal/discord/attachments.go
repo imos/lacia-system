@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -20,11 +21,13 @@ import (
 	"github.com/imos/lacia-system/internal/effect/disk"
 )
 
-// MaxAttachmentBytes is a conservative application limit, independent of
-// Discord's account-specific upload allowance.
+// MaxAttachmentBytes stays below Discord's upload allowance for a server
+// without boosts.
 const MaxAttachmentBytes = 8 << 20
 
-var pdfName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.pdf$`)
+// fileName keeps the name plain for the multipart form and the log; the kind
+// of file is left to the conversation.
+var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // AttachmentResult is independent of the request's text delivery status.
 // Unknown includes interrupted sends and is never retried automatically.
@@ -35,23 +38,23 @@ type AttachmentResult struct {
 	MessageID string `json:"message_id,omitempty"`
 }
 
-// CheckPDF is the one rule for a PDF that may be posted: its name, its size
-// and how it begins.
-func CheckPDF(name string, data []byte) error {
-	if !pdfName.MatchString(name) {
-		return errors.New("PDFのファイル名の先頭は半角英数字、末尾は.pdfにしてください。使える文字は半角英数字とピリオド、アンダースコア、ハイフンです")
+// CheckFile is the one rule for a file that may be posted: its name and its
+// size. Any kind of file may be posted.
+func CheckFile(name string, data []byte) error {
+	if !fileName.MatchString(name) {
+		return errors.New("ファイル名の先頭は半角英数字にしてください。使える文字は半角英数字とピリオド、アンダースコア、ハイフンです")
 	}
-	if len(data) > MaxAttachmentBytes || !bytes.HasPrefix(data, []byte("%PDF-")) {
-		return errors.New("ファイルをPDFとして読めませんでした。PDF形式で、サイズが8 MiB以下かを確かめてください")
+	if len(data) == 0 || len(data) > MaxAttachmentBytes {
+		return errors.New("添付できるのは、空でない8 MiB以下のファイルです")
 	}
 	return nil
 }
 
-// ReadPDF opens only a regular PDF below root/local, including during symlink races.
+// ReadFile opens only a regular file below root/local, including during symlink races.
 // Paths are relative to the dedicated export directory, never arbitrary paths.
-func ReadPDF(root, path string) (string, []byte, error) {
-	if !filepath.IsLocal(path) || !pdfName.MatchString(filepath.Base(path)) {
-		return "", nil, errors.New("local/からの相対パスを指定してください。ファイル名の先頭は半角英数字、末尾は.pdfにしてください。使える文字は半角英数字とピリオド、アンダースコア、ハイフンです")
+func ReadFile(root, path string) (string, []byte, error) {
+	if !filepath.IsLocal(path) || !fileName.MatchString(filepath.Base(path)) {
+		return "", nil, errors.New("local/からの相対パスを指定してください。ファイル名の先頭は半角英数字にしてください。使える文字は半角英数字とピリオド、アンダースコア、ハイフンです")
 	}
 	records, err := disk.OpenRecords(root)
 	if err != nil {
@@ -70,23 +73,26 @@ func ReadPDF(root, path string) (string, []byte, error) {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxAttachmentBytes {
-		return "", nil, errors.New("添付できるのは8 MiB以下の通常のPDFファイルです")
+		return "", nil, errors.New("添付できるのは8 MiB以下の通常のファイルです")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxAttachmentBytes+1))
-	if err != nil || CheckPDF(filepath.Base(path), data) != nil {
-		return "", nil, errors.New("ファイルをPDFとして読めませんでした。PDF形式で、サイズが8 MiB以下かを確かめてください")
+	if err != nil {
+		return "", nil, errors.New("local内の添付ファイルを読めませんでした")
+	}
+	if err := CheckFile(filepath.Base(path), data); err != nil {
+		return "", nil, err
 	}
 	return filepath.Base(path), data, nil
 }
 
-// SendPDF records a durable claim before making a single HTTP attempt. The
+// SendFile records a durable claim before making a single HTTP attempt. The
 // claim is keyed by destination and bytes, not by caller-chosen request IDs.
 // A crash, timeout, malformed response or rejected request keeps it unknown;
 // repeating this call only returns the saved outcome, including after restart.
-func (b *Bot) SendPDF(ctx context.Context, channel, requestID, filename string, data []byte) (AttachmentResult, error) {
+func (b *Bot) SendFile(ctx context.Context, channel, requestID, filename string, data []byte) (AttachmentResult, error) {
 	result := AttachmentResult{RequestID: requestID, Filename: filename, Status: "unknown"}
-	if channel == "" || requestID == "" || CheckPDF(filename, data) != nil {
-		return result, errors.New("PDFを送れません。送り先と元の依頼IDに加え、ファイル名、形式、サイズ（8 MiB以下）を確かめてください")
+	if channel == "" || requestID == "" || CheckFile(filename, data) != nil {
+		return result, errors.New("ファイルを送れません。送り先と元の依頼IDに加え、ファイル名とサイズ（8 MiB以下）を確かめてください")
 	}
 	digest := sha256.Sum256(append(append([]byte(channel), 0), data...))
 	key := hex.EncodeToString(digest[:])
@@ -110,20 +116,20 @@ func (b *Bot) SendPDF(ctx context.Context, channel, requestID, filename string, 
 	if err != nil {
 		return result, err
 	}
-	messageID, err := b.rest.postPDF(ctx, channel, filename, data, key[:24])
+	messageID, err := b.rest.postFile(ctx, channel, filename, data, key[:24])
 	if err != nil {
 		return result, err
 	}
 	result.Status, result.MessageID = "sent", messageID
 	b.record(daylog.Entry{Key: "file:" + messageID, At: time.Now(), Who: "レイシア", Place: b.place(ctx, channel),
-		Files: []daylog.File{{Name: filename, Type: "application/pdf", Size: int64(len(data))}}})
+		Files: []daylog.File{{Name: filename, Type: fileType(filename, data), Size: int64(len(data))}}})
 	payload, _ = json.Marshal(result)
 	return result, ledger.WriteFile(name, payload, 0o600)
 }
 
-// postPDF intentionally does not use do: uploads must never be replayed,
+// postFile intentionally does not use do: uploads must never be replayed,
 // including after a rate limit or an unreadable response.
-func (r *rest) postPDF(ctx context.Context, channel, filename string, data []byte, nonce string) (string, error) {
+func (r *rest) postFile(ctx context.Context, channel, filename string, data []byte, nonce string) (string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	payload, err := writer.CreateFormField("payload_json")
@@ -160,11 +166,11 @@ func (r *rest) postPDF(ctx context.Context, channel, filename string, data []byt
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("PDFがDiscordに届いたか、確かめられませんでした。自動では再送しません")
+		return "", errors.New("ファイルがDiscordに届いたか、確かめられませんでした。自動では再送しません")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("PDFを送ったときのDiscordの応答はHTTP %dでした。自動では再送しません", resp.StatusCode)
+		return "", fmt.Errorf("ファイルを送ったときのDiscordの応答はHTTP %dでした。自動では再送しません", resp.StatusCode)
 	}
 	var out struct {
 		ID          string `json:"id"`
@@ -176,10 +182,19 @@ func (r *rest) postPDF(ctx context.Context, channel, filename string, data []byt
 		} `json:"attachments"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-		return "", errors.New("PDFを送ったあとのDiscordの応答を読めませんでした。自動では再送しません")
+		return "", errors.New("ファイルを送ったあとのDiscordの応答を読めませんでした。自動では再送しません")
 	}
 	if out.ID == "" || out.ChannelID != channel || len(out.Attachments) != 1 || out.Attachments[0].ID == "" || out.Attachments[0].Filename != filename || out.Attachments[0].Size != len(data) {
-		return "", errors.New("Discordの応答でPDFの添付を確認できませんでした。自動では再送しません")
+		return "", errors.New("Discordの応答でファイルの添付を確認できませんでした。自動では再送しません")
 	}
 	return out.ID, nil
+}
+
+// fileType names the kind of a posted file for the log, by its extension
+// and then by its first bytes.
+func fileType(name string, data []byte) string {
+	if t := mime.TypeByExtension(filepath.Ext(name)); t != "" {
+		return t
+	}
+	return http.DetectContentType(data)
 }

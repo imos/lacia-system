@@ -42,6 +42,7 @@ func runWho(_ []string) error {
 	if len(rows) == 0 {
 		fmt.Println("  ありません。")
 	}
+	printDeploying()
 	return nil
 }
 

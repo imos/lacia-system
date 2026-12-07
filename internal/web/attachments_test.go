@@ -24,7 +24,7 @@ type attachmentRecorder struct {
 	fail                     bool
 }
 
-func (a *attachmentRecorder) SendPDF(_ context.Context, channel, requestID, name string, data []byte) (discord.AttachmentResult, error) {
+func (a *attachmentRecorder) SendFile(_ context.Context, channel, requestID, name string, data []byte) (discord.AttachmentResult, error) {
 	a.calls++
 	a.channel, a.requestID, a.name = channel, requestID, name
 	if a.fail {

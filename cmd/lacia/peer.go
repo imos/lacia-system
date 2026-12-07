@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/imos/lacia-system/internal/discord"
@@ -43,27 +42,23 @@ func runPeer(args []string) error {
 	}
 	fs := commandFlags("peer tell")
 	taskID := fs.String("task", "", "話の対象のタスクのID")
-	toDiscord := fs.Bool("discord", false, "相手のレイシアの返事を、相手側のDiscordにも投稿します")
 	channel := fs.String("channel", "", "相手側のDiscordのチャンネルのID。相手のレイシアが、投稿するかどうかを決めます")
-	file := fs.String("file", "", "相手のレイシアへ渡すPDFのパス。--discordか--channelと一緒に指定します")
+	file := fs.String("file", "", "相手のレイシアへ渡すファイルのパス。--channelと一緒に指定します")
 	id := fs.String("id", "", "伝言のID（送り直すときに同じものを指定します）")
 	wait := fs.Bool("wait", false, "返事が届くまで待ちます")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	if *toDiscord && *channel != "" {
-		return errors.New("--discordと--channelは、どちらか一方だけを指定してください")
-	}
-	body := map[string]any{"discord": *toDiscord, "channel": *channel}
+	body := map[string]any{"channel": *channel}
 	if *file != "" {
-		if !*toDiscord && *channel == "" {
-			return errors.New("--fileは、--discordか--channelと一緒に指定してください")
+		if *channel == "" {
+			return errors.New("--fileは、--channelと一緒に指定してください")
 		}
-		pdf, err := readPDF(*file)
+		attached, err := readAttachment(*file)
 		if err != nil {
 			return err
 		}
-		body["file"] = pdf
+		body["file"] = attached
 	}
 	timeout := 30 * time.Second
 	if *channel != "" || *file != "" {
@@ -71,13 +66,9 @@ func runPeer(args []string) error {
 		// may take as long as one sent with `lacia task attach`.
 		timeout = uploadTimeout
 	}
-	text := strings.Join(fs.Args(), " ")
-	if text == "-" || text == "" {
-		data, err := os.ReadFile("/dev/stdin")
-		if err != nil {
-			return err
-		}
-		text = string(data)
+	text, err := commandText(fs.Args())
+	if err != nil {
+		return err
 	}
 	if *id == "" {
 		*id = "m-" + request.NewToken()
@@ -101,22 +92,22 @@ func runPeer(args []string) error {
 	return printTold(got, peer)
 }
 
-// readPDF reads the PDF that goes with a message. The chat side's server
+// readAttachment reads the file that goes with a message. The chat side's server
 // applies the same rule again before it keeps the file.
-func readPDF(path string) (map[string]any, error) {
+func readAttachment(path string) (map[string]any, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > discord.MaxAttachmentBytes {
-		return nil, errors.New("添えられるのは、8 MiB以下の通常のPDFファイルです")
+		return nil, errors.New("添えられるのは、8 MiB以下の通常のファイルです")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	name := filepath.Base(path)
-	return map[string]any{"name": name, "data": data}, discord.CheckPDF(name, data)
+	return map[string]any{"name": name, "data": data}, discord.CheckFile(name, data)
 }
 
 func printTold(r request.Request, peer string) error {

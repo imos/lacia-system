@@ -183,40 +183,15 @@ func (l *RunLog) save() error { return l.State.writeJSON(l.pending) }
 
 // first returns the first of the occurrences that job skipped before Slot.
 func first(job Job, n int) time.Time {
-	if job.Every > 0 {
-		at := job.Slot
-		if job.WeekdayMask != 0 {
-			for n > 0 {
-				at = at.Add(-job.Every)
-				if job.onDay(at) {
-					n--
-				}
-			}
-			return at
-		}
-		return at.Add(-time.Duration(n) * job.Every)
+	if n == 0 {
+		return job.Slot
 	}
-	if n == 0 || job.Daily == "" {
-		return job.Slot.AddDate(0, 0, -n)
-	}
-
-	clocks := strings.Split(job.Daily, ", ")
-	for date := time.Date(job.Slot.Year(), job.Slot.Month(), job.Slot.Day(), 12, 0, 0, 0, job.zone()); ; date = date.AddDate(0, 0, -1) {
-		if !job.onDay(date) {
-			continue
-		}
-		for i := len(clocks) - 1; i >= 0; i-- {
-			slot := date.Format(time.DateOnly) + "T" + clocks[i]
-			at, err := time.ParseInLocation(slotLayout, slot, job.zone())
-			if err != nil || at.Format(slotLayout) != slot || !at.Before(job.Slot) {
-				continue
-			}
-			n--
-			if n == 0 {
-				return at
-			}
+	for window := 48 * time.Hour; window <= 4*horizon; window *= 8 {
+		if found := job.between(job.Slot.Add(-window), job.Slot); len(found) >= n {
+			return found[len(found)-n]
 		}
 	}
+	return job.Slot.AddDate(0, 0, -n)
 }
 
 // Begin notes that the occurrence job.Slot was queued as request. The
@@ -240,7 +215,7 @@ func (l *RunLog) Begin(job Job, request string, now time.Time) error {
 			return err
 		}
 	}
-	l.pending = append(l.pending, pendingRun{Name: job.Name, At: job.Slot, Queued: now, Request: request, Repeat: job.Every > 0 && job.Output == "none", To: job.To})
+	l.pending = append(l.pending, pendingRun{Name: job.Name, At: job.Slot, Queued: now, Request: request, Repeat: job.interval(job.Slot) && job.Output == "none", To: job.To})
 	if err := l.save(); err != nil {
 		l.pending = l.pending[:len(l.pending)-1]
 		return err

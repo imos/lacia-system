@@ -89,5 +89,7 @@ func refreshPath(tools string) {
 		}
 		dirs = append(dirs, strings.Split(value, ";")...)
 	}
-	prependPath(append([]string{filepath.Join(tools, "bin"), userBin()}, dirs...)...)
+	// The launcher in ~/.local/bin comes before the copy in the tools
+	// directory, as in the PATH the owner is told to set.
+	prependPath(append([]string{userBin(), filepath.Join(tools, "bin")}, dirs...)...)
 }

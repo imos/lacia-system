@@ -114,7 +114,7 @@ func TestFrequentCoverageAndRecovery(t *testing.T) {
 
 func TestCheckResultDefinitionAndPrompt(t *testing.T) {
 	root := newRecords(t)
-	putDefinition(t, root, "areas/work/routines/S1001/routine.md", "---\nid: S1001\noutput: none\ncheck_result: true\ndaily: 09:00\n---\n確認します。")
+	putDefinition(t, root, "areas/work/routines/S1001/routine.md", "---\nid: S1001\noutput: none\ncheck_result: true\nschedule: every day 09:00\n---\n確認します。")
 	jobs := Load(root)
 	if len(jobs) != 1 || jobs[0].Err != "" || !jobs[0].CheckResult {
 		t.Fatalf("definitions: %+v", jobs)

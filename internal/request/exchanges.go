@@ -27,7 +27,7 @@ func (r Request) childNotice() bool {
 }
 
 func (r Request) stagedUserReply() bool {
-	return r.Kind == User && !r.DiscordMail && !r.DiscordReviewReply
+	return r.Kind == User && !r.DiscordReviewReply
 }
 
 func (r Request) replyStageInstructions() string {

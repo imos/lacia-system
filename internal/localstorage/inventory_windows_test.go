@@ -30,7 +30,7 @@ func TestScanOnWindows(t *testing.T) {
 	if err := os.Chtimes(first, old, old); err != nil {
 		t.Fatal(err)
 	}
-	report, err := Scan(root, now)
+	report, err := Scan(root, "", now)
 	if err != nil || !report.Complete || len(report.Entries) != 2 {
 		t.Fatalf("Scan = %+v, %v", report, err)
 	}

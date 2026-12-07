@@ -1,9 +1,11 @@
 # The way in for a clone of lacia, and the build of a release.
 #
-# make install builds the binary with the Go of this machine and hands it to
-# lacia setup, which puts it in place. lacia update runs the same target again.
+# make install builds the binary and the launcher with the Go of this machine
+# and hands them to lacia setup, which puts them in place, and writes where
+# this clone is in the settings of a new machine, for lacia update.
 #
-# make dist builds what a release carries: a binary for each platform, the
+# make dist builds what a release carries: a binary and a launcher for each
+# platform, the
 # list of releases an installed lacia reads to tell its owner of an update
 # (lacia-releases.json, made from docs/releases), and SHA256SUMS. The release
 # workflow runs it on a tag; anyone can run it on a clean clone of the same
@@ -29,8 +31,8 @@ PLATFORMS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 win
 install:
 	@command -v go >/dev/null 2>&1 || { echo "Goが見つかりません。https://go.dev/dl/ から入れてから、もう1度実行してください。"; exit 1; }
 	@set -e; build=$$(mktemp -d); trap 'rm -rf "$$build"' 0; \
-	go build -o "$$build/lacia" ./cmd/lacia; \
-	"$$build/lacia" setup $(SETUP)
+	go build -o "$$build/" ./cmd/lacia ./cmd/lacia-launcher; \
+	"$$build/lacia" setup --source "$(CURDIR)" $(SETUP)
 
 dist:
 	@case "$(VERSION)" in v[0-9]*) ;; *) echo "VERSIONに、v0.1.0のようなバージョンを指定してください。"; exit 1;; esac
@@ -41,6 +43,8 @@ dist:
 		ext=; [ "$${p%/*}" = windows ] && ext=.exe; \
 		GOTOOLCHAIN=$(TOOLCHAIN) CGO_ENABLED=0 GOOS=$${p%/*} GOARCH=$${p#*/} \
 			go build -trimpath -buildvcs=true -ldflags "-X main.release=$(VERSION)" -o "dist/lacia-$${p%/*}-$${p#*/}$$ext" ./cmd/lacia; \
+		GOTOOLCHAIN=$(TOOLCHAIN) CGO_ENABLED=0 GOOS=$${p%/*} GOARCH=$${p#*/} \
+			go build -trimpath -buildvcs=true -o "dist/lacia-launcher-$${p%/*}-$${p#*/}$$ext" ./cmd/lacia-launcher; \
 	done; \
 	cd dist; if command -v sha256sum >/dev/null; then sha256sum lacia-*; else shasum -a 256 lacia-*; fi > SHA256SUMS; cat SHA256SUMS
 

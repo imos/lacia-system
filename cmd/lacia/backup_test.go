@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testArchive(t *testing.T, names ...string) []byte {
@@ -100,8 +101,46 @@ func TestBackupRefusesWhileBusyAndKeepsNothingCutShort(t *testing.T) {
 	if err := runBackup([]string{"--dir", dir, "--force"}); err == nil {
 		t.Fatal("a failed exec made a backup")
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 || entries[0].Name() != "backup.lock" {
 		t.Fatalf("left %v", entries)
+	}
+}
+
+func TestDailyBackupSkipsRecentCopiesAndRetriesWhenBusy(t *testing.T) {
+	dir := t.TempDir()
+	archive := testArchive(t, "home/.lacia/bin/lacia")
+	oldFile := filepath.Join(dir, "state-20260101-000000.tgz")
+	if err := os.WriteFile(oldFile, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	busy := true
+	calls := fakeBackupKubectl(t, func(args []string, _ io.Reader) (string, error) {
+		if strings.Contains(strings.Join(args, " "), "/api/busy") {
+			if busy {
+				return `{"requests":[{"id":"r1"}]}`, nil
+			}
+			return idle, nil
+		}
+		return string(archive), nil
+	})
+	_, target, _ := backupFlags("backup")
+	take := func() error { return target.takeBackup(context.Background(), dir, 7, false, true, io.Discard) }
+	if err := take(); err != nil || len(*calls) != 0 {
+		t.Fatalf("checked the server despite a recent backup: %v, %v", err, *calls)
+	}
+	oldTime := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(oldFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := take(); err == nil || len(*calls) != 1 {
+		t.Fatalf("the server is busy: %v, %v", err, *calls)
+	}
+	busy = false
+	if err := take(); err != nil || len(*calls) != 3 {
+		t.Fatalf("took no backup after the server became idle: %v, %v", err, *calls)
+	}
+	if err := take(); err != nil || len(*calls) != 3 {
+		t.Fatalf("did not recognize the latest backup: %v, %v", err, *calls)
 	}
 }
 

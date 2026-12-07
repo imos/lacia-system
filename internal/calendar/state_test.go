@@ -3,14 +3,13 @@ package calendar
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/imos/lacia-system/internal/effect/disk"
 )
 
-func TestSnapshotStateRetainsPreviousAcrossRestart(t *testing.T) {
+func TestSnapshotStateKeepsTheNewest(t *testing.T) {
 	prevScope := Scope
 	Scope = nil
 	t.Cleanup(func() { Scope = prevScope })
@@ -21,7 +20,6 @@ func TestSnapshotStateRetainsPreviousAcrossRestart(t *testing.T) {
 	}
 	defer state.Close()
 	path := filepath.Join(root, "state", "calendar", "snapshot.json")
-	legacy := filepath.Join(root, "input.json")
 	candidate := func(stamp string, count int) []byte {
 		events := []obj{}
 		for i := range count {
@@ -50,61 +48,24 @@ func TestSnapshotStateRetainsPreviousAcrossRestart(t *testing.T) {
 			t.Fatalf("count = %d, status = %q", len(source.Events), source.Status)
 		}
 	}
-	first := candidate("2026-11-10T06:00:00+09:00", 8)
-	if err := os.WriteFile(legacy, first, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	s := &SnapshotState{Dir: state, Name: "calendar/snapshot.json"}
-	if err := s.Import(legacy); err != nil {
-		t.Fatal(err)
-	}
-	check(8, "ok")
-	if err := os.Remove(legacy); err != nil {
-		t.Fatal(err)
-	}
-	s = &SnapshotState{Dir: state, Name: "calendar/snapshot.json"}
-	if err := s.Import(legacy); err != nil {
-		t.Fatal(err)
-	}
 	for _, invalid := range [][]byte{[]byte("{"), []byte("{}"), []byte("null")} {
 		if err := s.Publish(invalid); err == nil {
 			t.Fatalf("%q was accepted", invalid)
 		}
 	}
+	if err := s.Publish(candidate("2026-11-10T06:00:00+09:00", 8)); err != nil {
+		t.Fatal(err)
+	}
 	check(8, "ok")
-	if err := s.Publish(candidate("2026-11-10T06:10:00+09:00", 1)); err != nil {
+	// After a restart, an older snapshot does not replace the newer one.
+	s = &SnapshotState{Dir: state, Name: "calendar/snapshot.json"}
+	if err := s.Publish(candidate("2026-11-10T05:00:00+09:00", 1)); err != nil {
 		t.Fatal(err)
 	}
-	check(8, "partial")
-	if err := s.Publish(first); err != nil {
-		t.Fatal(err)
-	}
-	check(8, "partial")
-	if err := s.Publish(candidate("2026-11-10T06:20:00+09:00", 5)); err != nil {
-		t.Fatal(err)
-	}
-	check(5, "ok")
-	var before obj
-	if err := json.Unmarshal(candidate("2026-11-10T06:30:00+09:00", 0), &before); err != nil {
-		t.Fatal(err)
-	}
-	before["direct_google"] = true
-	direct, err := json.Marshal(before)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.PublishDirect(direct); err != nil {
+	check(8, "ok")
+	if err := s.Publish(candidate("2026-11-10T06:20:00+09:00", 0)); err != nil {
 		t.Fatal(err)
 	}
 	check(0, "ok")
-	legacyLater := candidate("2026-11-10T06:40:00+09:00", 3)
-	if err := s.Publish(legacyLater); err != nil {
-		t.Fatal(err)
-	}
-	check(0, "ok")
-	s = &SnapshotState{Dir: state, Name: "calendar/snapshot.json", LegacyOnly: true}
-	if err := s.Publish(legacyLater); err != nil {
-		t.Fatal(err)
-	}
-	check(3, "ok")
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/imos/lacia-system/internal/jaspacing"
 )
 
 // The files of a task that WriteDoc may replace.
@@ -35,7 +37,7 @@ var ErrShape = errors.New("文書の書式が合いません")
 // who replaced which file. The previous text is not kept in the history:
 // Git has it.
 func (s *Store) WriteDoc(ref, name, content, actor string) (Task, error) {
-	content = strings.TrimSpace(strings.ReplaceAll(content, "\r\n", "\n")) + "\n"
+	content = string(closeSpacing([]byte(strings.TrimSpace(strings.ReplaceAll(content, "\r\n", "\n")) + "\n")))
 	switch {
 	case name != TaskFile && name != NotesFile:
 		return Task{}, fmt.Errorf("%qは書けません。task.mdかnotes.mdを指定してください", name)
@@ -110,6 +112,13 @@ func (s *Store) WriteDoc(ref, name, content, actor string) (Task, error) {
 		return Task{}, err
 	}
 	return s.annotated(current), nil
+}
+
+// closeSpacing removes the spaces between Japanese and ASCII text that keep
+// the Markdown as it renders. Text it cannot verify is kept as written.
+func closeSpacing(text []byte) []byte {
+	out, _ := jaspacing.NormalizeMarkdown(text)
+	return out
 }
 
 // docHash is the short hash a history entry keeps of a written document.

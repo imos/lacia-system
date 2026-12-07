@@ -94,7 +94,8 @@ var loginListMu sync.Mutex
 func editLoginList(change func(path string, data []byte) ([]byte, error)) error {
 	loginListMu.Lock()
 	defer loginListMu.Unlock()
-	path := home.Logins(os.Getenv).New
+	// Written where it is read, so that a change is seen.
+	path := home.Logins(os.Getenv).Path()
 	dir, err := disk.OpenLoginList(path)
 	if err != nil {
 		return fmt.Errorf("%sの場所を開けません: %w", path, err)

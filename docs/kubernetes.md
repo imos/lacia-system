@@ -88,6 +88,20 @@ kubectl --context docker-desktop -n lacia port-forward service/lacia 18190:80
 
 動かしているあいだ、手元のブラウザーで`http://127.0.0.1:18190/` を開けます。Macの`lacia`コマンドからこのサーバーを使うときは、[別の環境でサーバーを動かす](server.md)の手順で、手元の記録を読み取り専用のコピーにします。
 
+## Macを端末としてつなぐ
+
+Kubernetesで動くサーバーに、Macを予約や申し送りの受け取り先としてつなげます。サーバーには[場所と端末を登録](design/schedules.md#サーバーに場所を登録する)し、サーバーとMacの両方に同じ秘密のファイルを置いてください。Podでは、`runtime`のユーザーが読める0600のファイルを`lacia-state`に置き、設定の`secret_file`でそのパスを指定します。ConfigMapと記録には、秘密の値を書きません。
+
+Macには[記録の読み取り専用のコピー](design/records.md#読み取り専用のコピー)を用意します。次のコマンドで通知アプリを入れると、起動時に`kubectl port-forward`でサーバーへつなぎます。
+
+```sh
+lacia setup --connect --tasks-repo "$HOME/records-copy" \
+  --place mac --schedule-device desk-device \
+  --schedule-secret-file "$HOME/.lacia/config/desk-device.secret"
+```
+
+`--place`と`--schedule-device`には、サーバーに書いた名前を指定します。接続先は、デフォルトでcontextが`docker-desktop`、名前空間が`lacia`、接続先が`service/lacia`です。変えるときは、`--context`、`--namespace`、`--target`を指定します。通知アプリをすでに使っているMacでは、[通知アプリの設定](design/notifications.md#設定configjson)を確かめて、接続先を設定してください。
+
 ## Macのディレクトリーに置くもの、置かないもの
 
 Docker DesktopのKubernetesでMacのディレクトリーをつなぐと、ファイルはVMとのあいだの共有（VirtioFS）を通ります。2026-12-04に、Docker Desktop 4.57.0（Apple Silicon、Kubernetes v1.34.1）で次のことを確かめました。
@@ -125,6 +139,8 @@ lacia backup
 - 取ったあとに、ファイルを最後まで読んで、壊れていないことを確かめます。途中で失敗したものは残しません。
 - 新しいものから7つを残し、古いものを消します。数は`--keep`で変えられます。
 - 別のcontextや名前空間のときは、`--context`、`--namespace`、`--deployment`で指定します。
+
+Macで通知アプリを使っている場合は、[通知アプリの設定](design/notifications.md#設定configjson)の`transport`にDocker Desktopのcontextと名前空間を書き、`"daily_backup": true`を足すと、`lacia agent`が毎日バックアップを取ります。対象はひな形のDeployment `lacia`です。直近24時間に控えがあれば見送り、サーバーが使われているときやつながらないときは15分後にもう一度試します。Macが休止しているあいだは、次に`lacia agent`が動いたときに確かめます。
 
 戻すときは、`lacia restore`を使います。`--yes`を付けないと、戻すファイルと戻す先を表示するだけです。
 

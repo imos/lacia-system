@@ -44,12 +44,27 @@ func Text(id string) string {
 	return string(data)
 }
 
+// GitHubWatchID is the watch on GitHub. The owner takes it in by choice
+// after connecting gh, so it is never offered as new to the records.
+const GitHubWatchID = "S0006"
+
 // IDsForRecords lists only built-in jobs applicable to the records. The pack
-// check is enabled as part of registering a pack, not as a general new job.
+// check is enabled as part of registering a pack, not as a general new job;
+// the watch on GitHub only once the records placed it.
 func IDsForRecords(root string) []string {
-	ids := IDs()
-	if _, err := os.Stat(filepath.Join(root, orgpack.StateFile)); err != nil {
-		ids = slices.DeleteFunc(ids, func(id string) bool { return id == orgpack.RoutineID })
-	}
-	return ids
+	return slices.DeleteFunc(IDs(), func(id string) bool {
+		switch id {
+		case orgpack.RoutineID:
+			return !exists(root, orgpack.StateFile)
+		case GitHubWatchID:
+			dir := filepath.Join("areas", "system", "routines", id)
+			return !exists(root, filepath.Join(dir, "routine.local.md")) && !exists(root, filepath.Join(dir, "routine.md"))
+		}
+		return false
+	})
+}
+
+func exists(root, name string) bool {
+	_, err := os.Stat(filepath.Join(root, name))
+	return err == nil
 }

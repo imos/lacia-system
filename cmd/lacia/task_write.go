@@ -6,43 +6,32 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/imos/lacia-system/internal/doctor"
 	"github.com/imos/lacia-system/internal/schedule"
 	"github.com/imos/lacia-system/internal/task"
 	"github.com/imos/lacia-system/internal/unmerged"
 )
 
 func (c *taskCommand) createTask() error {
+	var t task.Task
+	var err error
 	if c.api != "" {
-		var t task.Task
-		if err := c.api.call("POST", "/api/tasks", map[string]string{"area": *c.area, "title": *c.title, "status": *c.status, "parent": *c.parent, "slug": *c.slug, "actor": c.actor}, &t); err != nil {
-			return err
-		}
-		fmt.Printf("%sを作りました: %s/task.md\n", t.ID, t.Dir)
-		printTitleAdvice(t.ID, *c.title)
-		return nil
+		err = c.api.call("POST", "/api/tasks", map[string]string{"area": *c.area, "title": *c.title, "status": *c.status, "parent": *c.parent, "slug": *c.slug, "actor": c.actor}, &t)
+	} else {
+		t, err = c.store.Create(task.NewTask{Area: *c.area, Title: *c.title, Status: task.Status(*c.status), Parent: *c.parent, Slug: *c.slug, Actor: c.actor})
 	}
-	t, err := c.store.Create(task.NewTask{Area: *c.area, Title: *c.title, Status: task.Status(*c.status), Parent: *c.parent, Slug: *c.slug, Actor: c.actor})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("%sを作りました: %s/task.md\n", t.ID, t.Dir)
-	printTitleAdvice(t.ID, t.Title)
 	return nil
-}
-
-// printTitleAdvice warns, right after a task is made, when its title names a
-// stage of the work. The title is easiest to change while nothing links to it.
-func printTitleAdvice(id, title string) {
-	if advice := task.TitleAdvice(title); advice != "" {
-		fmt.Printf("%s: %s\n", id, advice)
-	}
 }
 
 func (c *taskCommand) setStatus() error {
@@ -56,10 +45,6 @@ func (c *taskCommand) setStatus() error {
 	if c.api != "" {
 		var out updateReply
 		if err := c.api.call("POST", "/api/tasks/"+c.positional[0], map[string]string{"status": c.positional[1], "note": *c.note, "actor": c.actor}, &out); err != nil {
-			var refused *apiStatusError
-			if errors.As(err, &refused) && refused.code == http.StatusConflict {
-				printBodyRules()
-			}
 			return err
 		}
 		t, changed, turn = out.Task, out.Changed, out.Round
@@ -69,29 +54,18 @@ func (c *taskCommand) setStatus() error {
 		var err error
 		before, _ := c.store.Get(c.positional[0])
 		if c.positional[1] != string(task.Doing) || c.owner.Session == "" {
-			t, changed, err = c.store.FinishRound(c.positional[0], task.Status(c.positional[1]), c.actor, *c.note)
+			t, changed, err = c.store.SetStatus(c.positional[0], task.Status(c.positional[1]), c.actor, *c.note)
 		} else if notice := before.TakenNotice(c.owner.Session); notice != "" {
 			t = before
 			updateReply{Warning: notice}.warn()
 		} else {
 			t, changed, err = c.store.Claim(c.positional[0], c.owner, c.actor, *c.note)
 		}
-		if errors.Is(err, task.ErrRoundUnrevised) {
-			printBodyRules()
-		}
 		if err != nil {
 			return err
 		}
 		if changed {
 			turn = c.store.RoundTurn(before, t)
-		}
-		if t.MissingWaitingCondition(false) {
-			live, err := localWaitConditions(*c.state, true)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "再開条件の登録状況を確かめられませんでした。", err)
-			} else if !live[t.ID] {
-				waitingWarning = task.WaitingConditionWarning
-			}
 		}
 	}
 	if waitingWarning != "" {
@@ -108,10 +82,8 @@ func (c *taskCommand) setStatus() error {
 	if t.Status == task.Closing && !t.Routine {
 		printUnmerged(unmergedChanges(c.dir, t.ID))
 	}
-	for _, line := range []string{reviewStatusReminder(t), noticeReminder(t)} {
-		if line != "" {
-			fmt.Println(line)
-		}
+	if line := noticeReminder(t); line != "" {
+		fmt.Println(line)
 	}
 	printRoundTurn(t.ID, turn)
 	return nil
@@ -330,6 +302,7 @@ func (c *taskCommand) attachFiles() error {
 			return err
 		}
 	}
+	dir := ""
 	for _, it := range items {
 		f, err := os.Open(it.path)
 		if err != nil {
@@ -348,6 +321,12 @@ func (c *taskCommand) attachFiles() error {
 		if strings.HasSuffix(it.name, ".md") {
 			if text, err := os.ReadFile(it.path); err == nil {
 				adviseWords(c.dir, it.name, string(text), true)
+				if dir == "" {
+					dir = c.taskDir()
+				}
+				if dir != "" {
+					adviseLinks(c.dir, path.Join(dir, *c.to, it.name), string(text))
+				}
 			}
 		}
 	}
@@ -447,7 +426,7 @@ func (c *taskCommand) writeDoc() error {
 		}
 	}
 	if c.api == "" && c.positional[1] == task.NotesFile {
-		for _, w := range task.LintDocument("notes", string(content)) {
+		for _, w := range task.LintNotes(string(content)) {
 			advice = append(advice, w.String())
 		}
 	}
@@ -457,8 +436,37 @@ func (c *taskCommand) writeDoc() error {
 	}
 	// The checks above have told the words to replace.
 	adviseWords(c.dir, c.positional[1], string(content), false)
+	adviseLinks(c.dir, path.Join(filepath.ToSlash(t.Dir), c.positional[1]), string(content))
 	if line := resumeReminder(t); line != "" {
 		fmt.Println(line)
 	}
 	return nil
+}
+
+// taskDir is the directory of the task the command names, or empty when it
+// cannot be read.
+func (c *taskCommand) taskDir() string {
+	var t task.Task
+	if c.api != "" {
+		if c.api.call("GET", "/api/tasks/"+url.PathEscape(c.positional[0]), nil, &t) != nil {
+			return ""
+		}
+	} else if got, err := c.store.Get(c.positional[0]); err == nil {
+		t = got
+	}
+	return filepath.ToSlash(t.Dir)
+}
+
+// adviseLinks tells the writer which links of a text just saved at rel (a
+// repository path) point at nothing in this copy of the records. Saving
+// has already succeeded, so it only advises.
+func adviseLinks(root, rel, text string) {
+	broken := doctor.FileLinks(root, rel, text)
+	if len(broken) == 0 {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "注意: 次のリンクの行き先が、このコピーの記録に見つかりません。リンクは、このファイルからの相対パスで書きます。")
+	for _, line := range broken {
+		fmt.Fprintln(os.Stderr, "  "+line)
+	}
 }

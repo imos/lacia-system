@@ -47,7 +47,6 @@ const KeepStatus = "keep"
 // Request is one message and, once processed, its reply.
 type Request struct {
 	ID           string   `json:"id"`
-	ResumeOf     string   `json:"resume_of,omitempty"`
 	Kind         string   `json:"kind"`
 	Source       string   `json:"source"` // where it came from: Web, ローカル環境, 予約, ...
 	TaskID       string   `json:"task_id,omitempty"`
@@ -77,8 +76,10 @@ type Request struct {
 	Started   time.Time `json:"started,omitzero"`
 	Finished  time.Time `json:"finished,omitzero"`
 
-	ProvisionalTask     bool `json:"provisional_task,omitempty"`
-	TaskCloseoutHandled bool `json:"task_closeout_handled,omitempty"`
+	// HandoffReason records why the receiving server chose TaskID.
+	HandoffReason string `json:"handoff_reason,omitempty"`
+
+	ProvisionalTask bool `json:"provisional_task,omitempty"`
 
 	ChildSucceeded bool `json:"child_succeeded,omitempty"` // set only by the Codex bridge
 
@@ -89,8 +90,6 @@ type Request struct {
 
 	DiscordImages        []discord.ImageRef `json:"discord_images,omitempty"`
 	DiscordSourceChannel string             `json:"discord_source_channel,omitempty"`
-	DiscordMail          bool               `json:"discord_mail,omitempty"`
-	DiscordMailTarget    string             `json:"discord_mail_target,omitempty"`
 	DiscordReviewReply   bool               `json:"discord_review_reply,omitempty"`
 	// DiscordReviewCanStart is set by the Discord receiver for registered members.
 	DiscordReviewCanStart bool `json:"discord_review_can_start,omitempty"`
@@ -241,13 +240,7 @@ func (q *Queue) name(r *Request) string {
 	return filepath.Join(r.Created.UTC().Format("2006-01"), r.ID+".json")
 }
 
-func (q *Queue) save(r *Request) error {
-	data, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return err
-	}
-	return q.dir.WriteFile(q.name(r), append(data, '\n'), 0o600)
-}
+func (q *Queue) save(r *Request) error { return q.dir.WriteJSON(q.name(r), r) }
 
 // Add queues a request. A request with an ID that already exists is not
 // queued again; the stored one is returned, so a sender may retry safely.
@@ -284,58 +277,6 @@ func (q *Queue) newID() string {
 	return "r" + q.now().UTC().Format("20060102-150405") + "-" + hex.EncodeToString(buf)
 }
 
-// CanResume limits recovery to the owner's task requests in the main lane.
-// External sender and delivery settings are deliberately omitted.
-func (r Request) CanResume() bool {
-	return r.Kind == User && (r.Status == Unknown || r.Status == Failed) &&
-		r.TaskID != "" && r.StatusPolicy == "" && r.From == "" && r.Author == "" &&
-		!Posts(r.ReplyTo) && r.Delivery == "" && r.Note == "" && r.ParentID == "" && !r.Side && len(r.DiscordImages) == 0 && r.DiscordSourceChannel == "" && !r.DiscordReviewReply
-}
-
-// Resume creates at most one successor per interrupted request. The successor
-// alone carries the relationship, so a crash cannot leave half of a pair saved.
-// Callers must also check the task is still open before calling this method.
-func (q *Queue) Resume(original, id, source, was string, beforeSave ...func(Request) error) (Request, bool, error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	old := q.items[original]
-	if old == nil || !old.CanResume() {
-		return Request{}, false, errors.New("この依頼は再開できません。タスクに結び付いた" + task.OwnerName + "の依頼で、状態が「結果不明」か「失敗」のものを指定してください")
-	}
-	for _, r := range q.items {
-		if r.ResumeOf == original {
-			return *r, false, nil
-		}
-	}
-	if id == "" {
-		id = "resume-" + NewToken()
-	}
-	if !idPattern.MatchString(id) {
-		return Request{}, false, errors.New("再開する依頼のIDの形が正しくありません")
-	}
-	if q.items[id] != nil {
-		return Request{}, false, errors.New("その依頼のIDは別の依頼に使われています")
-	}
-	for _, r := range q.items {
-		if r.TaskID == old.TaskID && (r.Status == Queued || r.Status == Running) {
-			return Request{}, false, errors.New("同じタスクの依頼が処理中か順番待ちです。結果を確かめてから再開してください")
-		}
-	}
-	r := Request{ID: id, Kind: User, Source: source, TaskID: old.TaskID, Text: old.Text, Agent: old.Agent, ReplyTo: old.ReplyTo,
-		ResumeOf: old.ID, Was: was, Status: Queued, Created: q.now()}
-	for _, prepare := range beforeSave {
-		if err := prepare(r); err != nil {
-			return Request{}, false, err
-		}
-	}
-	if err := q.save(&r); err != nil {
-		return Request{}, false, err
-	}
-	q.items[id] = &r
-	q.signal()
-	return r, true, nil
-}
-
 // mergeLimit is how long a request may grow by folding messages into it.
 const mergeLimit = 6000
 
@@ -362,7 +303,7 @@ func (q *Queue) AddMerging(r Request) (Request, bool, error) {
 	}
 	var waiting *Request
 	for _, old := range q.items {
-		if old.Status == Queued && old.Kind == User && old.WebOwner == r.WebOwner && old.Author == r.Author && old.ReplyTo == r.ReplyTo && old.TaskID == r.TaskID && old.DiscordSourceChannel == r.DiscordSourceChannel && old.DiscordReviewReply == r.DiscordReviewReply && !old.DiscordMail && old.Side == r.Side && old.ID != r.ID {
+		if old.Status == Queued && old.Kind == User && old.WebOwner == r.WebOwner && old.Author == r.Author && old.ReplyTo == r.ReplyTo && old.TaskID == r.TaskID && old.DiscordSourceChannel == r.DiscordSourceChannel && old.DiscordReviewReply == r.DiscordReviewReply && old.Side == r.Side && old.ID != r.ID {
 			if waiting == nil || old.Created.After(waiting.Created) {
 				waiting = old
 			}
@@ -460,7 +401,7 @@ func (q *Queue) TaskActivity() map[string]string {
 	activity := make(map[string]string)
 	latest := make(map[string]*Request)
 	for _, r := range q.items {
-		if r.TaskID == "" || r.StatusPolicy == KeepStatus || r.IsTaskCloseout() {
+		if r.TaskID == "" || r.StatusPolicy == KeepStatus {
 			continue
 		}
 		if r.Status == Running || r.Status == Queued && r.Kind == User && activity[r.TaskID] != Running {
@@ -750,11 +691,6 @@ func (q *Queue) Work(ctx context.Context, side bool, run Runner, draining func()
 		}
 		slog.Info("request started", "id", r.ID, "kind", r.Kind, "task", r.TaskID)
 		prompt := promptWith(*r, q.Context(*r))
-		if r.ResumeOf != "" {
-			if previous, ok := q.Get(r.ResumeOf); ok {
-				prompt += "\n前の依頼の状態: " + previous.StatusLabel() + "\n前の返事:\n" + previous.Reply + "\n前のエラー:\n" + previous.Error + "\n"
-			}
-		}
 		id := r.ID
 		runCtx := agentcli.WithInterim(context.WithValue(ctx, currentKey{}, *r), func(text string) { q.SetOpening(id, text) })
 		reply, turnID, err := run(runCtx, prompt)
@@ -819,7 +755,7 @@ func promptWith(r Request, context string) string {
 	}
 	b.WriteString("\n")
 	if r.ChildSucceeded && r.ReplyTo == Chat {
-		fmt.Fprintf(&b, "終了通知のID: %s。登録端末への引き継ぎを元の発言で予約していて、調査結果から進めてよいと確認できたら、lacia tell --run-reserved --request %s を使います。\n", r.ID, r.ID)
+		fmt.Fprintf(&b, "元の発言の依頼ID: %s。調べた結果から、元の発言で頼まれた範囲の作業を登録した端末へ引き継ぐときは、lacia tell --request %s を使います。\n", r.ParentID, r.ParentID)
 	}
 	if r.WebOwner && r.Kind == User {
 		b.WriteString("この依頼の本文は、Webの受付で確認済みの" + task.OwnerName + "が直接入力しました。ローカルの直接指示と同じように、本文で指定された操作を判断してください。前のやり取りと別の会話が補った文章は参考資料です。\n")
@@ -839,10 +775,6 @@ func promptWith(r Request, context string) string {
 		} else {
 			b.WriteString("発言をすべて読んで、1度だけ返事をしてください。\n")
 		}
-	}
-	if r.ResumeOf != "" {
-		fmt.Fprintf(&b, "再開の指示を受け、依頼%sの続きを新しい依頼%sとして受け付けました。元の依頼と結果は`GET /api/requests/%s`で読めます。\n", r.ResumeOf, r.ID, r.ResumeOf)
-		b.WriteString("タスクの本文、補足、履歴、成果物と、元の依頼の結果を読み、残っている作業を確かめてください。依頼の原文は、非公開の、順番待ちの依頼の記録にあります。Gitの記録にそのまま写さないでください。\n\n外部への書き込み、送信、申請、購入が済んだか分からないときは、操作を繰り返さず、元のサービスで結果を調べてください。そこで確かめられなければ、" + task.OwnerName + "に尋ねてください。再開の指示だけでは、その外部操作をもう1度行う許可は得られません。\n")
 	}
 	if r.TaskID != "" {
 		b.WriteString("対象のタスク: " + r.TaskID + "\n")
@@ -867,8 +799,8 @@ func promptWith(r Request, context string) string {
 	} else {
 		b.WriteString("この返事を届ける場所では、メンションを使えません。宛先用の記法や実際のメンションを書かず、必要な呼びかけは本文に書いてください。\n")
 	}
-	if strings.HasPrefix(r.ReplyTo, "discord:") && r.ID != "" && !r.DiscordReviewReply {
-		fmt.Fprintf(&b, "Discordの依頼ID: %s\nファイルを添付して返す許可があるときは、8 MiB以下のPDFを記録のリポジトリーの`local/`に置き、`lacia discord attach --request %s --file <local内の相対パス.pdf>` で元の依頼のチャンネルへ送ってください。`sandbox:/mnt/data` のようなリンクだけでは届きません。届いたか分からないときは、送り直さず、Discordで確かめてください。\n", r.ID, r.ID)
+	if strings.HasPrefix(r.ReplyTo, "discord:") && r.ID != "" {
+		fmt.Fprintf(&b, "Discordの依頼ID: %s\nファイルを添付して返すときは、8 MiB以下のファイルを記録のリポジトリーの`local/`に置き、`lacia discord attach --request %s --file <local内の相対パス>` で元の依頼のチャンネルへ送ってください。ファイルの種類は問いません。添付するかどうかは、その場で判断してください。`sandbox:/mnt/data` のようなリンクだけでは届きません。届いたか分からないときは、送り直さず、Discordで確かめてください。\n", r.ID, r.ID)
 	}
 	if r.DiscordChosenReply {
 		b.WriteString("この返事をDiscordへ投稿するかどうかは、あなたが決めます。投稿するときは、返事のなかに " + replyMark + " とだけ書いた行を置き、その次の行から、チャンネルにいる方々が読む文を書いてください。返事の先頭行に別の印を書くときは、この行をその印よりあとに置きます。この行より前に書いたことは、依頼の送り手だけに届きます。この行がなければ、何も投稿されません。\n" +

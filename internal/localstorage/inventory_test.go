@@ -31,7 +31,7 @@ func TestScanAllocationAndSymlinks(t *testing.T) {
 	if err := os.Chtimes(first, old, old); err != nil {
 		t.Fatal(err)
 	}
-	report, err := Scan(root, now)
+	report, err := Scan(root, "", now)
 	if err != nil || !report.Complete || len(report.Entries) != 2 {
 		t.Fatalf("Scan = %+v, %v", report, err)
 	}
@@ -48,7 +48,7 @@ func TestScanAllocationAndSymlinks(t *testing.T) {
 	if b.Name != "b" || b.Bytes != 0 || b.AgeDays != 100 || !b.ReviewDue {
 		t.Fatalf("entry b = %+v", b)
 	}
-	if report.Bytes != a.Bytes+localStat.Blocks*512 || report.LimitGiB != 10 || report.ExceedsLimit {
+	if report.LocalBytes != a.Bytes+localStat.Blocks*512 || report.Bytes < report.LocalBytes || report.LimitGiB != 10 || report.ExceedsLimit {
 		t.Fatalf("report = %+v", report)
 	}
 }

@@ -186,9 +186,6 @@ func TestVerifiedChatReachesDeviceAsOriginalInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := map[string]string{"id": id, "request": chat.ID, "to": "local-codex", "text": relay}
-	if status, out := f.tell(t, in); status != http.StatusBadRequest {
-		t.Fatalf("順番待ちの依頼: %d %v", status, out)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	f.queue.Finished = func(request.Request) { cancel() }
@@ -200,16 +197,17 @@ func TestVerifiedChatReachesDeviceAsOriginalInput(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("サーバー外からの委譲: %d", rec.Code)
 		}
-		if status, out := f.tell(t, in); status != http.StatusOK {
-			t.Errorf("処理中の依頼: %d %v", status, out)
-		}
-		in["id"] = otherID
-		if status, out := f.tell(t, in); status != http.StatusBadRequest {
-			t.Errorf("別のIDでの再委譲: %d %v", status, out)
-		}
-		return "端末へ頼みました。", "turn", nil
+		return "調べてから、端末へ頼みます。", "turn", nil
 	}, nil)
 
+	// The answer has gone out; the same entry may still be handed on, once.
+	if status, out := f.tell(t, in); status != http.StatusOK {
+		t.Fatalf("答えたあとの依頼: %d %v", status, out)
+	}
+	in["id"] = otherID
+	if status, out := f.tell(t, in); status != http.StatusBadRequest {
+		t.Errorf("別のIDでの再委譲: %d %v", status, out)
+	}
 	in["id"] = id
 	in["text"] = "送信し直すときに変更した文章"
 	if status, out := f.tell(t, in); status != http.StatusOK {

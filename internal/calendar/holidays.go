@@ -73,12 +73,20 @@ func HolidaySetting(value string) (bool, error) {
 // HolidayDataNote reports a scheduled maintenance need from the actual
 // coverage, so replacing the embedded table updates the warning.
 func HolidayDataNote(now time.Time) string {
-	year := lastHolidayYear()
+	year := lastYear
 	if year == 0 || now.Year() < year {
 		return ""
 	}
 	return fmt.Sprintf("同梱の日本の祝日データは%d年分までです。次の年のデータは内閣府のCSVが出たあとに更新します。", year)
 }
+
+// Holiday names the national holiday on date (YYYY-MM-DD), or is empty.
+func Holiday(date string) string { return holidays[date] }
+
+// LastHolidayYear is the last year the embedded data covers.
+func LastHolidayYear() int { return lastYear }
+
+var lastYear = lastHolidayYear()
 
 func lastHolidayYear() int {
 	latest := ""

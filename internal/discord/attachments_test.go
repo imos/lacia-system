@@ -18,7 +18,7 @@ import (
 	"github.com/imos/lacia-system/internal/effect/disk"
 )
 
-func TestReadPDF(t *testing.T) {
+func TestReadFile(t *testing.T) {
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "local"), 0700)
 	pdf := []byte("%PDF-1.7\nexample")
@@ -27,28 +27,33 @@ func TestReadPDF(t *testing.T) {
 	os.WriteFile(filepath.Join(outside, "private.pdf"), pdf, 0600)
 	os.Symlink(filepath.Join(outside, "private.pdf"), filepath.Join(root, "local", "escape.pdf"))
 	os.Symlink(outside, filepath.Join(root, "local", "escape"))
-	os.WriteFile(filepath.Join(root, "local", "wrong.pdf"), []byte("not pdf"), 0600)
+	os.WriteFile(filepath.Join(root, "local", "empty.png"), nil, 0600)
+	os.WriteFile(filepath.Join(root, "local", "photo.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0600)
 	f, _ := os.Create(filepath.Join(root, "local", "big.pdf"))
 	f.Truncate(MaxAttachmentBytes + 1)
 	f.Close()
-	for _, path := range []string{"../private.pdf", "/mnt/data/a.pdf", "escape.pdf", "escape/private.pdf", "wrong.pdf", "big.pdf", "missing.pdf", "a.txt", "a\n.pdf", "."} {
-		if _, _, err := ReadPDF(root, path); err == nil {
+	for _, path := range []string{"../private.pdf", "/mnt/data/a.pdf", "escape.pdf", "escape/private.pdf", "empty.png", "big.pdf", "missing.pdf", "a\n.pdf", ".hidden", "."} {
+		if _, _, err := ReadFile(root, path); err == nil {
 			t.Errorf("accepted %q", path)
 		}
 	}
-	name, data, err := ReadPDF(root, "a.pdf")
+	name, data, err := ReadFile(root, "a.pdf")
 	if err != nil || name != "a.pdf" || !bytes.Equal(data, pdf) {
 		t.Fatalf("read = %s %q %v", name, data, err)
+	}
+	// Any kind of file may be attached.
+	if name, data, err := ReadFile(root, "photo.png"); err != nil || name != "photo.png" || len(data) == 0 {
+		t.Fatalf("read image = %s %v", name, err)
 	}
 	// A replacement of the export directory cannot redirect reads outside the repository.
 	os.Rename(filepath.Join(root, "local"), filepath.Join(root, "old-local"))
 	os.Symlink(outside, filepath.Join(root, "local"))
-	if _, _, err := ReadPDF(root, "private.pdf"); err == nil {
+	if _, _, err := ReadFile(root, "private.pdf"); err == nil {
 		t.Fatal("followed external local root")
 	}
 }
 
-func TestSendPDFMultipartAndRestartDedup(t *testing.T) {
+func TestSendFileMultipartAndRestartDedup(t *testing.T) {
 	pdf := []byte("%PDF-1.7\nattachment")
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +97,7 @@ func TestSendPDFMultipartAndRestartDedup(t *testing.T) {
 	defer server.Close()
 	cfg := Config{State: testDir(t, t.TempDir()), StateName: "discord.json", Token: "test", api: server.URL}
 	b := New(cfg)
-	result, err := b.SendPDF(context.Background(), "channel", "request-a", "out.pdf", pdf)
+	result, err := b.SendFile(context.Background(), "channel", "request-a", "out.pdf", pdf)
 	if err != nil || result.Status != "sent" || result.MessageID != "message" {
 		t.Fatalf("result=%+v %v", result, err)
 	}
@@ -100,7 +105,7 @@ func TestSendPDFMultipartAndRestartDedup(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
-			result, err := b.SendPDF(context.Background(), "channel", "different-request", "renamed.pdf", pdf)
+			result, err := b.SendFile(context.Background(), "channel", "different-request", "renamed.pdf", pdf)
 			if err != nil || result.Status != "sent" {
 				t.Errorf("repeat=%+v %v", result, err)
 			}
@@ -112,7 +117,7 @@ func TestSendPDFMultipartAndRestartDedup(t *testing.T) {
 	}
 }
 
-func TestSendPDFUnknownNeverRetries(t *testing.T) {
+func TestSendFileUnknownNeverRetries(t *testing.T) {
 	for _, failure := range []string{"timeout", "429", "500", "empty", "no-attachment", "wrong-size", "redirect"} {
 		t.Run(failure, func(t *testing.T) {
 			var calls atomic.Int32
@@ -142,11 +147,11 @@ func TestSendPDFUnknownNeverRetries(t *testing.T) {
 			cfg := Config{State: testDir(t, t.TempDir()), StateName: "discord.json", api: server.URL}
 			b := New(cfg)
 			pdf := []byte("%PDF-test")
-			result, err := b.SendPDF(context.Background(), "channel", "request", "out.pdf", pdf)
+			result, err := b.SendFile(context.Background(), "channel", "request", "out.pdf", pdf)
 			if err == nil || result.Status != "unknown" {
 				t.Fatalf("result=%+v %v", result, err)
 			}
-			result, err = New(cfg).SendPDF(context.Background(), "channel", "request", "out.pdf", pdf)
+			result, err = New(cfg).SendFile(context.Background(), "channel", "request", "out.pdf", pdf)
 			if err != nil || result.Status != "unknown" || calls.Load() != 1 {
 				t.Fatalf("repeat=%+v %v calls=%d", result, err, calls.Load())
 			}
@@ -154,14 +159,14 @@ func TestSendPDFUnknownNeverRetries(t *testing.T) {
 	}
 }
 
-func TestSendPDFNoNetworkWithoutDurableClaim(t *testing.T) {
+func TestSendFileNoNetworkWithoutDurableClaim(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++ }))
 	defer server.Close()
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "blocked"), []byte("file"), 0600)
 	for _, state := range []*disk.Dir{nil, testDir(t, root)} {
-		_, err := New(Config{State: state, StateName: "blocked/discord.json", api: server.URL}).SendPDF(context.Background(), "channel", "request", "out.pdf", []byte("%PDF-test"))
+		_, err := New(Config{State: state, StateName: "blocked/discord.json", api: server.URL}).SendFile(context.Background(), "channel", "request", "out.pdf", []byte("%PDF-test"))
 		if err == nil {
 			t.Fatal("accepted missing state")
 		}
@@ -171,11 +176,14 @@ func TestSendPDFNoNetworkWithoutDurableClaim(t *testing.T) {
 	}
 }
 
-func TestSendPDFValidation(t *testing.T) {
+func TestSendFileValidation(t *testing.T) {
 	b := New(Config{State: testDir(t, t.TempDir()), StateName: "discord.json"})
-	for _, data := range [][]byte{[]byte("text"), []byte("%PDF-" + strings.Repeat("x", MaxAttachmentBytes))} {
-		if _, err := b.SendPDF(context.Background(), "channel", "request", "out.pdf", data); err == nil {
-			t.Fatal("accepted invalid PDF")
+	for _, data := range [][]byte{nil, []byte("%PDF-" + strings.Repeat("x", MaxAttachmentBytes))} {
+		if _, err := b.SendFile(context.Background(), "channel", "request", "out.pdf", data); err == nil {
+			t.Fatal("accepted an empty or too large file")
 		}
+	}
+	if _, err := b.SendFile(context.Background(), "channel", "request", "../out.txt", []byte("text")); err == nil {
+		t.Fatal("accepted a name with a path")
 	}
 }

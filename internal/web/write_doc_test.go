@@ -43,8 +43,8 @@ func TestWriteDocSavesWithoutARequest(t *testing.T) {
 	if code != 200 || got.Body != body || got.Status != task.Review || got.Parent != "T1001" || changed != 1 {
 		t.Fatalf("code = %d, out = %v, task = %+v, changed = %d", code, out, got, changed)
 	}
-	// Wording is advice: the text is saved, and the reply says what to mend.
-	if advice, _ := json.Marshal(out["advice"]); !strings.Contains(string(advice), "「確認。」で終わる文") {
+	// Advice does not stop the save: the reply says what to mend.
+	if advice, _ := json.Marshal(out["advice"]); !strings.Contains(string(advice), "確認する方の名前") {
 		t.Errorf("advice = %s", advice)
 	}
 	if lines, _ := store.HistoryLines(got, 1); !strings.Contains(lines[0], "task.mdを書き換えました") || !strings.Contains(lines[0], "local-claude") {
@@ -113,25 +113,5 @@ func TestWriteTaskReasonAndRender(t *testing.T) {
 	after, _ := store.Get("T1002")
 	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "直後") || after.Body != body {
 		t.Fatalf("misplaced: %d %v", code, out)
-	}
-}
-
-func TestWriteTaskAdvisesMaterialSpacingWithoutChangingIt(t *testing.T) {
-	store, h := setup(t)
-	const advice = "「いまの資料」の資料リンクのあいだに空行があります。"
-	body := "## ひとことで\n\n資料をまとめました。\n\n## 次にすること\n\n案内を読みます。\n\n" +
-		"## いまの資料\n\n- [資料A](artifacts/a.md)\n\n- [資料B](artifacts/b.md)\n"
-	code, out := putDoc(h, caller.Caller{}, "/api/tasks/T1002/doc?name=task.md", body)
-	encoded, _ := json.Marshal(out["advice"])
-	if code != http.StatusOK || strings.Count(string(encoded), advice) != 1 {
-		t.Fatalf("save: %d %v", code, out)
-	}
-	saved, err := store.Get("T1002")
-	if err != nil || saved.Body != body {
-		t.Fatalf("save changed the body: %q, %v", saved.Body, err)
-	}
-	code, html, _ := get(t, h, "/tasks/T1002")
-	if code != http.StatusOK || strings.Count(html, advice) != 1 {
-		t.Fatalf("task detail: %d %s", code, html)
 	}
 }

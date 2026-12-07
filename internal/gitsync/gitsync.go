@@ -38,7 +38,7 @@ type Syncer struct {
 	Root     *disk.Dir     // Dir opened, to clear a stale index.lock; nil leaves it
 	Interval time.Duration // how often to look for changes made outside the server
 	Settle   time.Duration // how long to wait after Kick, to batch quick edits
-	Prepare  func() error  // runs before each look, e.g. to regenerate TODO.md
+	Prepare  func() error  // runs before each look, e.g. to reload the tasks
 	Author   string        // "Name <email>"; empty uses the repository's identity
 	// Burst is how many commits in a row one task may cause before its
 	// changes are held back; Refill is how long it takes to earn one more.
@@ -276,14 +276,13 @@ func (s *Syncer) clearStaleLock() {
 }
 
 // changed lists the tasks with pending changes, and "" when a file outside
-// the tasks changed. TODO.md does not count: the server rewrites it from
-// the tasks, so it never changes on its own.
+// the tasks changed.
 func changed(status string) []string {
 	ids := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(status), "\n") {
 		if m := taskDir.FindStringSubmatch(line); m != nil {
 			ids[m[1]] = true
-		} else if !strings.HasSuffix(line, " TODO.md") {
+		} else {
 			ids[""] = true
 		}
 	}
